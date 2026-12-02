@@ -1,0 +1,10 @@
+.gradle
+app/build
+build/
+local.properties
+*.iml
+.idea/
+# the payload is a build artifact (packaging/build_payload.sh regenerates it)
+app/src/main/assets/payload.pkg
+app/src/main/assets/payload-stamp
+app/src/main/assets/manifest.json
