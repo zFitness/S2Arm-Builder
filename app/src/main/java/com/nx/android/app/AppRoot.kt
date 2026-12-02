@@ -155,6 +155,8 @@ data class AppActions(
     val onAskBattery: () -> Unit,
     val storageOk: () -> Boolean,
     val onSetKeys: (String) -> Unit,
+    // keys 选一次永久记住；这里清掉那份拷贝，下次构建重新问
+    val onClearKeys: () -> Unit = {},
     val onStartPort: (file: File, cfg: GameConfig) -> Unit,
     val onCancelPort: () -> Unit,
     val onRun: (pack: File, name: String) -> Unit,

@@ -18,9 +18,10 @@ import com.nx.android.domain.DoctorOutput
 import com.nx.android.domain.EnvCheck
 import com.nx.android.domain.PhantomCheck
 import com.nx.android.domain.ProfilesPackage
-import com.nx.android.domain.environment.EnvironmentSetup
 import com.nx.android.domain.environment.GuestProcessLauncher
 import com.nx.android.core.storage.AppPaths
+import com.nx.android.data.Env
+import com.nx.android.data.KeysStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,15 +43,16 @@ import org.json.JSONObject
  */
 @Singleton
 class EnvCheckState @Inject constructor(
-    private val env: EnvironmentSetup,
+    private val env: Env,
     private val guestLauncher: GuestProcessLauncher,
     private val prefs: PrefsStore,
     private val locale: AppLocale,
     private val paths: AppPaths,
+    private val keysStore: KeysStore,
     @ApplicationContext private val app: Context,
 ) {
 
-    /** The environment is prepared (the rootfs, the tool and the compiler are there) */
+    /** The environment is prepared (the rootfs, the tool tree and the engine are there) */
     var envReady by mutableStateOf(false); private set
 
     /** The keys file the app uses (the setup and the settings page write the same one) */
@@ -58,6 +60,18 @@ class EnvCheckState @Inject constructor(
 
     /** The keys file is there */
     var keysOk by mutableStateOf(false); private set
+
+    /** The phone's environment was built with the payload the app carries (a mismatch means a rebuild is due) */
+    var stampOk by mutableStateOf(true); private set
+
+    /** The payload's stamp, short form for the screen (empty when the app carries no payload) */
+    var stampShort by mutableStateOf(""); private set
+
+    /** The free space where the environment lives (GB) */
+    var diskFreeGB by mutableStateOf(0.0); private set
+
+    /** The space the environment needs unpacked (GB, from the payload's manifest; 0 when it carries none) */
+    var payloadNeedGB by mutableStateOf(0.0); private set
 
     /** The facts have been read: before that, the chip says it is checking */
     var known by mutableStateOf(false); private set
@@ -173,8 +187,20 @@ class EnvCheckState @Inject constructor(
     /** Reads the facts again */
     fun refresh() {
         envReady = env.ready
+        // a keys copy the app already holds (the R0-era one included) becomes the setting before it is read
+        keysStore.adopt()
         keysPath = prefs.keys
         keysOk = keysPath.isNotBlank() && File(keysPath).isFile()
+        // the payload's stamp against the phone's own: a mismatch is a rebuild that is due
+        val want = env.payloadStamp
+        stampOk = want.isEmpty() || want == env.storedStamp
+        stampShort = want.take(12)
+        payloadNeedGB = env.payloadBytes / 1e9
+        diskFreeGB = try {
+            android.os.StatFs(paths.files.absolutePath).availableBytes / 1e9
+        } catch (e: Exception) {
+            0.0
+        }
         firmwareImported = prefs.str(PrefsStore.FIRMWARE).isNotBlank()
         firmwareName = prefs.str(PrefsStore.FIRMWARE)
         known = true

@@ -37,4 +37,33 @@ class AppPaths @Inject constructor(
     val agentRuntime = AgentLayout.runtimeDir(agent)   // the engine binary and the manifest that says which one it is
     val agentWorkspace = AgentLayout.workspaceDir(agent) // the rendered conversations, the memory
     val agentModels = AgentLayout.modelsFile(agent) // the model profiles (the keys are encrypted)
+
+    // ---- the S2Arm payload's own trees (swap-guest-env-to-s2arm) ---------------------------------------------
+    // The payload's archive lands these beside rootfs/ and tool/; the environment's rebuild replaces them
+    // (s2a/EnvPayload.replaced) and never touches build/.
+
+    val engine = File(files, "s2a-engine")   // the prebuilt game engine (engine.apk)
+    val fonts = File(files, "s2a-fonts")     // the fonts the packaging embeds
+
+    /** One build's workspace: the copied game source, the keys, the output. Never touched by an env rebuild. */
+    val build = File(files, "build")
+    val buildSrc = File(build, "src")
+
+    /** The one keys file the app keeps: picked once, copied here, remembered for good (data/KeysStore). */
+    val buildKeys = File(build, "prod.keys")
+
+    /** The build output goes straight to shared storage (the app holds the all-files grant): the release is
+     *  renamed (same filesystem, no copy) into Games/<title id>/ for the game app's in-place registration. */
+    val extRoot = File(android.os.Environment.getExternalStorageDirectory(), "S2Arm")
+    val buildOut = File(extRoot, "build")
+    val s2aGames = File(extRoot, "Games")
+
+    // the guest programs' entry points (the loader starts them all: Android has no /lib)
+    val loader = File(rootfs, "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1")
+    val python = File(rootfs, "usr/bin/python3.13")
+    val bash = File(rootfs, "usr/bin/bash")
+    val dotnet = File(tool, "toolchain/dotnet/dotnet")
+    val rewriter = File(tool, "s2a-rewrite")
+    val nxUnpack = File(tool, "nx_unpack/nx_unpack")
+    val interpPath = "${rootfs.absolutePath}/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 }

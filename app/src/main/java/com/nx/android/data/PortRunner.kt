@@ -46,6 +46,56 @@ class PortRunner(
     companion object {
 
         /**
+         * The S2Arm guest self-check, run by the rootfs's own python (the doctor above). It prints one JSON
+         * array of rows — the form the porter's doctor printed, so DoctorOutput/EnvCheck.rows read it
+         * unchanged: python itself (3.13.x), the modules the packaging needs, the disk space where the
+         * environment lives, the keys file (counted, never printed), the engine. The exit code says whether
+         * the required rows passed. The keys path is argv[1]; argv[2] may override the disk need (GB).
+         */
+        private const val GUEST_DOCTOR = """
+import json, os, shutil, sys
+
+rows = []
+def row(name, ok, detail, required=True):
+    rows.append({"name": name, "ok": bool(ok), "detail": detail, "required": bool(required)})
+
+v = sys.version.split()[0]
+row("Python", v.startswith("3.13"), v)
+
+missing = []
+for m in ("lz4.block", "capstone", "numpy", "PIL", "zstandard"):
+    try:
+        __import__(m)
+    except Exception:
+        missing.append(m)
+row("Python modules", not missing, "ok" if not missing else "missing: " + ", ".join(missing))
+
+need = float(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else 2.0
+free = shutil.disk_usage(os.environ.get("HOME", "/")).free / 1000 ** 3
+row("Disk space", free >= need, "%.1f GB free, %.1f GB needed" % (free, need), required=False)
+
+kp = sys.argv[1] if len(sys.argv) > 1 else ""
+ok = False
+detail = "not set"
+if kp:
+    try:
+        with open(kp, "rb") as f:
+            n = sum(1 for line in f if b"=" in line)
+        ok = n > 0
+        detail = "%d entries" % n if ok else "no keys in the file"
+    except Exception as e:
+        detail = "unreadable: %s" % e
+row("prod.keys", ok, detail, required=False)
+
+eng = os.environ.get("S2A_ANDROID_ENGINE", "")
+apk = os.path.join(eng, "engine.apk") if eng else ""
+row("S2Arm engine", bool(apk) and os.path.isfile(apk), eng if eng else "not set")
+
+print(json.dumps(rows))
+sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
+"""
+
+        /**
          * The porter's command line for a port: pure, so the test can check it on the JVM.
          *
          * There is no output folder on the command line: the data pack goes into the app's own folder
@@ -82,13 +132,14 @@ class PortRunner(
     }
 
     /**
-     * The tools check: the interpreter paths first (the porter would otherwise report its tools missing from the
-     * saved setting). [json] asks for the rows as one JSON array, the form the keys check reads.
+     * The tools check: the interpreter paths first (the packaging would otherwise report its tools missing from
+     * the saved setting), then the S2Arm guest self-check (swap-guest-env-to-s2arm): the rootfs's own python
+     * reports the rows — its version, the modules the packaging needs, the disk space, the keys file, the
+     * engine — as one JSON array, the form DoctorOutput reads ([json] is kept from the porter's doctor; the
+     * S2Arm check always answers in that one form, the only one the readers parse).
      */
     fun doctor(keys: String, json: Boolean, onEnd: () -> Unit): Thread {
-        val args = mutableListOf("-m", "porter.phone_cli", "doctor")
-        if (json) args += "--json"
-        if (keys.isNotBlank()) args += listOf("-k", keys.trim())
+        val py = guestLauncher.guestEnv()["S2A_PY"]
         val t = Thread {
             try {
                 onLine(s(R.string.runner_checking_tools))
@@ -97,7 +148,12 @@ class PortRunner(
             } catch (e: Exception) {
                 onLine(s(R.string.runner_interpreter_patch_failed, e.message))
             }
-            start(args, { onEnd() })
+            if (py == null) {
+                onLine("[RED] the environment has no guest python (S2A_PY is not set)")
+                onEnd()
+                return@Thread
+            }
+            start(listOf(py, "-c", GUEST_DOCTOR, keys.trim()), { onEnd() })
         }
         t.start()
         return t

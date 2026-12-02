@@ -4,9 +4,9 @@ import java.io.File
 
 /**
  * The rule of the environment's build: the app carries the environment in one archive with a stamp;
- * when the phone's stamp differs, the environment is built again. (Adapted from nx2android's EnvPayload.)
+ * when the phone's stamp differs, the environment is built again. (Adapted from nx2android's EnvPayload;
+ * the live rule behind data/Env.kt — the domain's own EnvPayload stays for its JVM test.)
  */
-@Suppress("unused") // 保留集：待 swap-guest-env-to-s2arm 接入（port-nx2a-app-shell D5）
 object EnvPayload {
 
     fun stale(want: String, stored: String, environmentThere: Boolean): Boolean {

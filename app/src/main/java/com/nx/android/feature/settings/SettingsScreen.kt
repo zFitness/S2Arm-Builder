@@ -213,7 +213,7 @@ private fun EnvironmentSection(ob: OnboardingState, build: EnvBuildState, action
     FirmwareHint()
 }
 
-/** prod.keys 的路径行：状态点 + 路径 + 修改 */
+/** prod.keys 的路径行：状态点 + 路径 + 修改 / 清除（keys 选一次永久记住，清除后下次构建重新问） */
 @Composable
 private fun KeysRow(actions: AppActions, onRequest: (PickerRequest) -> Unit) {
     val locale = LocalAppLocale.current
@@ -223,10 +223,15 @@ private fun KeysRow(actions: AppActions, onRequest: (PickerRequest) -> Unit) {
         value = keys.ifEmpty { stringResource(R.string.set_keys_not_set) },
         leading = { StatusDot(if (keys.isNotBlank() && File(keys).isFile()) NxPalette.Ready else NxPalette.Danger, 8.dp) },
         trailing = {
-            QuietButton(stringResource(R.string.common_modify), onClick = {
-                onRequest(PickerRequest(PickerMode.FILE, emptySet(), null, locale.str(R.string.onb_choose_prod_keys),
-                    onPicked = { f -> actions.onSetKeys(f.path) }))
-            })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(stringResource(R.string.common_modify), onClick = {
+                    onRequest(PickerRequest(PickerMode.FILE, emptySet(), null, locale.str(R.string.onb_choose_prod_keys),
+                        onPicked = { f -> actions.onSetKeys(f.path) }))
+                })
+                if (keys.isNotBlank()) {
+                    QuietButton(stringResource(R.string.common_clear), onClick = { actions.onClearKeys() })
+                }
+            }
         },
     )
 }

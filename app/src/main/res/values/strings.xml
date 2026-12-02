@@ -79,7 +79,7 @@
     <string name="onb_grant_access">Grant access</string>
     <string name="onb_grant_access_where">The permission is granted in the system\'s settings; this step passes by itself when you come back</string>
     <string name="onb_disk_space">Disk space</string>
-    <string name="onb_free_space">%1$s GB free · unpacking the environment needs about 700 MB</string>
+    <string name="onb_free_space">%1$s GB free · unpacking the environment needs about 1.7 GB</string>
     <string name="onb_space_short">Not enough space: free some room and come back</string>
     <string name="onb_space_enough">There is enough space; you can go on</string>
     <string name="onb_battery_access">Background activity</string>
@@ -90,10 +90,10 @@
     <string name="onb_runtime">Runtime</string>
     <string name="onb_env_ready">The environment is ready</string>
     <string name="onb_building">Building the environment: %1$d%%</string>
-    <string name="onb_no_env">No environment yet (the rootfs, the build tools and the .NET runtime, about 700 MB)</string>
+    <string name="onb_no_env">No environment yet (the rootfs, the SDK, the pylibs, the sources, the prebuilt tools and the engine, about 1.7 GB)</string>
     <string name="onb_prepare_failed">Preparing failed: %1$s</string>
     <string name="onb_retry_hint">Tap \"Prepare the environment\" to try again; the reason is in the log too</string>
-    <string name="onb_unpack_once">The environment is built again when the app brings a new one (about 700 MB, a few seconds on a fast tablet)</string>
+    <string name="onb_unpack_once">The environment is built again when the app brings a new one (about 1.7 GB unpacked, about half a minute on a fast tablet); a phone that already has it passes in seconds</string>
     <string name="onb_prod_keys">prod.keys (dumped from your own Switch)</string>
     <string name="onb_no_keys_file">No keys file picked yet</string>
     <string name="onb_choose_file">Choose a file</string>
@@ -108,7 +108,7 @@
     <string name="env_section">Environment</string>
     <string name="env_ready">The environment is ready</string>
     <string name="env_ready_detail">The environment is ready (%1$s)</string>
-    <string name="env_not_ready">The environment is not ready yet (the first unpack takes about 700 MB)</string>
+    <string name="env_not_ready">The environment is not ready yet (the first unpack takes about 1.7 GB)</string>
     <string name="env_build_title">Updating the environment</string>
     <string name="env_build_progress">%1$d%% of the environment</string>
     <string name="env_build_failed">The environment could not be built</string>
@@ -127,6 +127,13 @@
     <string name="env_check_needs_env">The environment has to be prepared first.</string>
     <string name="env_check_modules">Python modules</string>
     <string name="env_check_disk">Disk space</string>
+    <string name="env_check_payload">Environment package</string>
+    <string name="env_payload_hit">Up to date (%1$s)</string>
+    <string name="env_payload_stale">A rebuild is due (%1$s)</string>
+    <string name="env_disk_detail">%1$.1f GB needed, %2$.1f GB free</string>
+    <string name="env_disk_fix">Free up space and retry: the build workspace (files/build) and the shared S2Arm folder (Android/data or /sdcard/S2Arm) can be cleared</string>
+    <string name="env_composition">The environment is the rootfs, the SDK, the pylibs, the sources, the prebuilt tools and the engine — about 1.7 GB unpacked</string>
+    <string name="env_space_short">Not enough space: the environment needs %1$d MB, %2$d MB are free. Clear the build workspace (files/build) or the shared S2Arm folder (/sdcard/S2Arm), then try again</string>
     <string name="env_check_phantom">Child-process limit</string>
     <string name="env_check_phantom_reading">Reading the limit…</string>
     <string name="env_check_phantom_none">Android 12 and newer stop an app\'s child processes above a limit. This system has no such limit.</string>

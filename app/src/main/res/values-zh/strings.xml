@@ -78,7 +78,7 @@
     <string name="onb_grant_access">去授权</string>
     <string name="onb_grant_access_where">授权在系统的设置页完成，回来后这一步自动通过</string>
     <string name="onb_disk_space">磁盘空间</string>
-    <string name="onb_free_space">剩余 %1$s GB · 解压环境需要约 700 MB</string>
+    <string name="onb_free_space">剩余 %1$s GB · 解压环境需要约 1.7 GB</string>
     <string name="onb_space_short">空间不足：清一色删掉些东西再回来</string>
     <string name="onb_space_enough">空间足够，可以继续</string>
     <string name="onb_battery_access">后台运行</string>
@@ -89,10 +89,10 @@
     <string name="onb_runtime">运行环境</string>
     <string name="onb_env_ready">环境就绪</string>
     <string name="onb_building">正在准备环境：%1$d%%</string>
-    <string name="onb_no_env">还没有环境（rootfs、编译工具和 .NET 运行时，约 700 MB）</string>
+    <string name="onb_no_env">还没有环境（rootfs、SDK、pylibs、源码、预编件和引擎，约 1.7 GB）</string>
     <string name="onb_prepare_failed">准备失败：%1$s</string>
     <string name="onb_retry_hint">点「准备环境」重试；失败的原因也在日志里</string>
-    <string name="onb_unpack_once">App 带来新的环境时才会重新准备一次（约 700 MB，快平板上几秒钟）</string>
+    <string name="onb_unpack_once">App 带来新的环境时才会重新准备一次（解包后约 1.7 GB，快平板上约半分钟）；已有环境的机器几秒就过</string>
     <string name="onb_prod_keys">prod.keys（自己的 Switch 导出的）</string>
     <string name="onb_no_keys_file">还没有选择 keys 文件</string>
     <string name="onb_choose_file">选择文件</string>
@@ -107,7 +107,7 @@
     <string name="env_section">环境</string>
     <string name="env_ready">环境就绪</string>
     <string name="env_ready_detail">环境就绪（%1$s）</string>
-    <string name="env_not_ready">环境还没准备好（第一次要解压约 700 MB）</string>
+    <string name="env_not_ready">环境还没准备好（第一次要解压约 1.7 GB）</string>
     <string name="env_build_title">正在更新环境</string>
     <string name="env_build_progress">环境已就位 %1$d%%</string>
     <string name="env_build_failed">环境没能准备好</string>
@@ -126,6 +126,13 @@
     <string name="env_check_needs_env">先把环境准备好。</string>
     <string name="env_check_modules">Python 模块</string>
     <string name="env_check_disk">磁盘空间</string>
+    <string name="env_check_payload">环境包</string>
+    <string name="env_payload_hit">已是最新（%1$s）</string>
+    <string name="env_payload_stale">需要重建（%1$s）</string>
+    <string name="env_disk_detail">需要 %1$.1f GB，还剩 %2$.1f GB</string>
+    <string name="env_disk_fix">清理后重试：构建工作区（files/build）和共享存储的 S2Arm 目录（/sdcard/S2Arm）都可以清掉</string>
+    <string name="env_composition">环境 = rootfs + SDK + pylibs + 源码 + 预编件 + 引擎，解包后约 1.7 GB</string>
+    <string name="env_space_short">空间不足：环境需要 %1$d MB，还剩 %2$d MB。请清理构建工作区（files/build）或共享存储的 S2Arm 目录（/sdcard/S2Arm）后重试</string>
     <string name="env_check_phantom">子进程数量限制</string>
     <string name="env_check_phantom_reading">正在读这个限制…</string>
     <string name="env_check_phantom_none">Android 12 之后会按上限停掉应用的子进程，这个系统版本没有此限制。</string>

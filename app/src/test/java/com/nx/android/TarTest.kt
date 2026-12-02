@@ -107,6 +107,42 @@ class TarTest {
     }
 
     /**
+     * bsdtar stores a path over 100 chars as prefix + '/' + name (the ustar prefix field), not as a pax
+     * record: the reader has to put the two halves back together. The upstream reader did not — 7307 entries
+     * of the S2Arm payload resolved to a bare file name and were silently skipped.
+     */
+    @Test
+    fun aUstarPrefixPathLandsWhole() {
+        val dir = Files.createTempDirectory("nx2a-tar").toFile()
+        val rootfs = File(dir, "rootfs")
+        val prefix = "rootfs/usr/share/ca-certificates/mozilla"
+        val tail = "A".repeat(90) + ".crt"
+        val tar = rawEntry(tail, "cert\n".toByteArray(), 420 /* 0o644 */, '0', prefix = prefix) + ByteArray(1024)
+        Tar.unpack(tar.inputStream(), mapOf("rootfs" to rootfs))
+
+        assertEquals("cert\n", File(rootfs, "usr/share/ca-certificates/mozilla/$tail").readText())
+        assertFalse("the bare tail is not where it lands", File(rootfs, tail).exists())
+    }
+
+    /**
+     * A hardlinked program keeps the permissions the archive gives it: copyTo keeps the content but not the
+     * mode, and a perl without its execute bit falls through to the host's toybox.
+     */
+    @Test
+    fun aHardlinkKeepsItsPermissions() {
+        val dir = Files.createTempDirectory("nx2a-tar").toFile()
+        val rootfs = File(dir, "rootfs")
+        val tar = rawEntry("rootfs/usr/bin/perl5.40.1", "binary\n".toByteArray(), 493 /* 0o755 */, '0') +
+            rawEntry("rootfs/usr/bin/perl", ByteArray(0), 493 /* 0o755 */, '1', link = "rootfs/usr/bin/perl5.40.1") +
+            ByteArray(1024)
+        Tar.unpack(tar.inputStream(), mapOf("rootfs" to rootfs))
+
+        val perl = File(rootfs, "usr/bin/perl")
+        assertEquals("binary\n", perl.readText())
+        assertTrue("the hardlink's execute bit", perl.canExecute())
+    }
+
+    /**
      * The assistant's engine travels in the same archive: it lands in the assistant's own folder, in the
      * engine's own folder inside it.
      */
@@ -126,6 +162,30 @@ class TarTest {
         assertEquals("the engine\n", File(agent, "runtime/pi").readText())
         assertEquals("{}\n", File(agent, "runtime/manifest.json").readText())
         assertFalse("the assistant's data is not the environment's", File(agent, "models.json").exists())
+    }
+
+    /** One raw ustar entry: the mode, the type, the link target and the prefix field under the caller's control */
+    private fun rawEntry(name: String, data: ByteArray, mode: Int, type: Char, link: String = "", prefix: String = ""): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val header = ByteArray(512)
+        name.toByteArray().copyInto(header, 0, 0, minOf(name.length, 100))
+        ("%07o\u0000".format(mode)).toByteArray().copyInto(header, 100)
+        "0000000\u0000".toByteArray().copyInto(header, 108)
+        "0000000\u0000".toByteArray().copyInto(header, 116)
+        ("%011o\u0000".format(data.size)).toByteArray().copyInto(header, 124)
+        "00000000000\u0000".toByteArray().copyInto(header, 136)
+        header[156] = type.code.toByte()
+        if (link.isNotEmpty()) link.toByteArray().copyInto(header, 157, 0, minOf(link.length, 100))
+        if (prefix.isNotEmpty()) prefix.toByteArray().copyInto(header, 345, 0, minOf(prefix.length, 155))
+        for (i in 148 until 156) header[i] = ' '.code.toByte()
+        var sum = 0
+        for (b in header) sum += b.toInt() and 0xff
+        ("%06o\u0000 ".format(sum)).toByteArray().copyInto(header, 148)
+        out.write(header)
+        out.write(data)
+        val pad = (512 - data.size % 512) % 512
+        if (pad > 0) out.write(ByteArray(pad))
+        return out.toByteArray()
     }
 
     /** A small ustar archive: the files it holds, in the order they are given */

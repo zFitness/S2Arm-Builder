@@ -14,9 +14,10 @@ import java.util.EnumSet
  * A tar reader: the files, the folders, the links (symbolic and hard), with the long names and the pax headers
  * the archives use. The environment's archive and the .NET SDK's are read with it.
  *
- * It is its own class (no Android in it) so that it can be tested on the JVM: TarTest.
+ * It is its own class (no Android in it) so that it can be tested on the JVM: TarTest. This is the one tar
+ * implementation of the app: data/Tar.kt is a typealias to it (the upstream reader dropped the ustar prefix
+ * and the hardlink permissions — see the fixes below).
  */
-@Suppress("unused") // 保留集：待 swap-guest-env-to-s2arm 接入（port-nx2a-app-shell D5）
 object Tar {
 
     /** Unpacks an archive into [dest] */

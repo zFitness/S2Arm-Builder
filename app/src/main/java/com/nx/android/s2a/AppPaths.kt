@@ -3,8 +3,8 @@ package com.nx.android.s2a
 import android.content.Context
 import java.io.File
 
-/** The app-private paths the builder uses. */
-@Suppress("unused") // 保留集：待 swap-guest-env-to-s2arm 接入（port-nx2a-app-shell D5）
+/** The app-private paths the builder uses. The live environment mechanism (s2a/Env.kt) reads these;
+ *  the app's own features read core/storage/AppPaths.kt — both derive from context.filesDir. */
 class AppPaths(context: Context) {
     val files = context.filesDir
     val rootfs = File(files, "rootfs")

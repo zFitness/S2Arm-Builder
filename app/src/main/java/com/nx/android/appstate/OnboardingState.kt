@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nx.android.R
 import com.nx.android.data.AppLocale
+import com.nx.android.data.KeysStore
 import com.nx.android.data.PortRunner
 import com.nx.android.data.PrefsStore
 import com.nx.android.domain.environment.EnvironmentSetup
@@ -36,6 +37,7 @@ class OnboardingState @Inject constructor(
     private val locale: AppLocale,
     private val envCheck: EnvCheckState,
     private val envBuild: EnvBuildState,
+    private val keysStore: KeysStore,
 ) {
     @Volatile var storageOk: Boolean = false
 
@@ -47,8 +49,9 @@ class OnboardingState @Inject constructor(
     var batteryOk by mutableStateOf(false)
 
     companion object {
-        /** The environment takes about 700 MB (the rootfs, the build tools and the .NET runtime); a little headroom for the check */
-        const val NEEDED_GB = 1L
+        /** The environment takes about 1.7 GB unpacked (the rootfs, the SDK, the pylibs, the sources, the
+         *  prebuilt tools and the engine); a little headroom for the check */
+        const val NEEDED_GB = 2L
         /** The folder prod.keys usually lies in, on the phone's own storage (/sdcard/switch) */
         const val USUAL_KEYS_FOLDER = "switch"
     }
@@ -150,9 +153,17 @@ class OnboardingState @Inject constructor(
     // ---- the keys -----------------------------------------------------------------------------------------------
 
     fun chooseKeys(path: String) {
-        keysPath = path
         keysSkipped = false
-        prefs.writeKeys(path)      // the app's own setting: the port is started with this one
+        // the pick is copied into the app's own folder and remembered for good (KeysStore): a source that
+        // goes away later breaks nothing, and no later build asks again
+        val stored = runCatching { keysStore.import(File(path)) }.isSuccess
+        if (!stored) {
+            keysPath = path
+            keysOk = false
+            keysDetail = locale.str(R.string.onb_keys_unreadable, path)
+            return
+        }
+        keysPath = keysStore.canonical.absolutePath
         checkKeys()
     }
 

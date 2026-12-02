@@ -16,8 +16,10 @@ import org.json.JSONObject
  * Linux binaries: Android has no /lib and the guest is not a chroot, so they are started through the
  * rootfs's dynamic loader, and the programs the packaging starts itself (python, the .NET runtime, the
  * rewriter) get their interpreter path rewritten to the app's own rootfs.
+ *
+ * This is the live mechanism behind the app's environment interfaces: data/Env.kt adapts it to
+ * domain/environment (swap-guest-env-to-s2arm).
  */
-@Suppress("unused") // 保留集：待 swap-guest-env-to-s2arm 接入（port-nx2a-app-shell D5）
 class Env(private val ctx: Context, private val paths: AppPaths) {
 
     companion object {
@@ -101,13 +103,16 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
 
     // ---- the environment: one archive, one stamp ----------------------------------------------------------------
 
-    private fun payloadStamp(): String = try {
+    /** The stamp the app's archive carries (empty when the app carries no environment): the environment
+     * pages show it next to the phone's own stamp. */
+    fun payloadStamp(): String = try {
         ctx.assets.open(PAYLOAD_STAMP_ASSET).use { it.readBytes().toString(Charsets.UTF_8).trim() }
     } catch (e: Exception) {
         ""
     }
 
-    private fun storedPayloadStamp(): String {
+    /** The stamp the environment on this phone was built with. */
+    fun storedPayloadStamp(): String {
         val mark = File(paths.files, PAYLOAD_STAMP_FILE)
         return if (mark.isFile) mark.readText().trim() else ""
     }
@@ -153,7 +158,8 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
         Log.i(TAG, "the environment is built")
     }
 
-    private fun payloadBytes(): Long = try {
+    /** How much space the environment needs on the phone: the archive's own size, unpacked. */
+    fun payloadBytes(): Long = try {
         ctx.assets.open(MANIFEST_ASSET).use { raw ->
             JSONObject(raw.readBytes().toString(Charsets.UTF_8)).optLong("payload_bytes", 0L)
         }
@@ -161,6 +167,11 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
         0L
     }
 
+    /**
+     * The space the environment needs: it is checked before the old tree goes, so the player is told what is
+     * missing instead of getting a half-built environment. The failure is a [SpaceShortage]: the UI says it
+     * in the player's words (how much is needed, how much is free, what to clear).
+     */
     private fun checkSpace() {
         val bytes = payloadBytes()
         if (bytes <= 0) return
@@ -170,10 +181,7 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
             return
         }
         if (free < bytes + SPACE_MARGIN) {
-            throw IOException(
-                "Not enough space: the environment needs ${bytes / 1024 / 1024} MB, " +
-                    "${free / 1024 / 1024} MB are free"
-            )
+            throw SpaceShortage(bytes / 1024 / 1024, free / 1024 / 1024)
         }
     }
 
@@ -194,9 +202,10 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
     /**
      * Rewrites the interpreter of the programs that are started directly (python, the .NET runtime, the
      * rewriter, nx_unpack): Android has no /lib, and the rootfs the payload carries was built for another
-     * app's path.
+     * app's path. Idempotent (patch_interp.py leaves an already-patched file alone), so the doctor runs it
+     * before its own check.
      */
-    private fun patchInterpreters() {
+    fun patchInterpreters() {
         val script = File(paths.tool, "tools/patch_interp.py")
         if (!script.exists()) throw IOException("The interpreter patch tool is missing")
         val targets = listOf(
@@ -219,14 +228,16 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
     }
 
     /** Absolute symlinks and shebangs in the rootfs point at paths that only exist in a chroot;
-     * rewrite them to the rootfs's own files (guest_fix.py, after the interpreters are patched). */
+     * rewrite them to the rootfs's own files (guest_fix.py, after the interpreters are patched).
+     * A fix that fails fails the whole build: the environment must not pass sick. */
     private fun guestFix() {
         val script = File(paths.tool, "tools/guest_fix.py")
-        if (!script.exists()) return
+        if (!script.exists()) throw IOException("The guest fix tool is missing")
         val p = guestRun(paths.python.absolutePath, script.absolutePath,
             paths.rootfs.absolutePath, paths.tool.absolutePath)
         val out = p.inputStream.bufferedReader().readText()
-        p.waitFor()
+        val code = p.waitFor()
+        if (code != 0) throw IOException("Guest fix failed: exit $code ${out.trim().take(200)}")
         Log.i(TAG, "guest fix: ${out.trim()}")
     }
 
@@ -244,3 +255,11 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
         }
     }
 }
+
+/**
+ * The space check's failure: how much the environment needs and how much is free. A type of its own (not a
+ * bare message) so the UI can say it in the player's words — how much is needed, how much is free, what to
+ * clear — instead of showing a developer string.
+ */
+class SpaceShortage(val needMB: Long, val freeMB: Long) :
+    IOException("Not enough space: the environment needs $needMB MB, $freeMB MB are free")

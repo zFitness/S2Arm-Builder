@@ -49,6 +49,7 @@ import com.nx.android.feature.environment.EnvironmentCheckViewModel
 import com.nx.android.feature.onboarding.OnboardingViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nx.android.core.ui.components.FirmwareHint
+import com.nx.android.core.ui.components.Hint
 import com.nx.android.core.ui.components.QuietButton
 import com.nx.android.core.ui.components.StatusDot
 import com.nx.android.core.ui.theme.NxPalette
@@ -126,6 +127,27 @@ fun EnvChecklistDialog(
                         action = if (state.envReady || onboarding.build.running) null else stringResource(R.string.onb_prepare_env),
                         onAction = onPrepareEnv,
                     )
+                    // 解包体积构成（S2Arm 口径）：环境是什么、有多大，一行说清
+                    Hint(stringResource(R.string.env_composition))
+                    // 环境包版本：手机的 stamp 与 App 带的 payload 一致（不一致 = 有待进行的重建）
+                    if (state.stampShort.isNotEmpty()) {
+                        CheckLine(
+                            stringResource(R.string.env_check_payload),
+                            if (state.stampOk) EnvCheck.Level.OK else EnvCheck.Level.HINT,
+                            if (state.stampOk) stringResource(R.string.env_payload_hit, state.stampShort)
+                            else stringResource(R.string.env_payload_stale, state.stampShort),
+                        )
+                    }
+                    // 磁盘余量：环境要 1.7 GB 量级；不足时给「需要多少 / 还剩多少 / 怎么办」
+                    if (state.payloadNeedGB > 0) {
+                        val enough = state.diskFreeGB >= state.payloadNeedGB
+                        CheckLine(
+                            stringResource(R.string.env_check_disk),
+                            if (enough) EnvCheck.Level.OK else EnvCheck.Level.BAD,
+                            stringResource(R.string.env_disk_detail, state.payloadNeedGB, state.diskFreeGB),
+                            fix = if (enough) "" else stringResource(R.string.env_disk_fix),
+                        )
+                    }
                     CheckLine(
                         "prod.keys",
                         if (state.keysOk) EnvCheck.Level.OK else EnvCheck.Level.BAD,

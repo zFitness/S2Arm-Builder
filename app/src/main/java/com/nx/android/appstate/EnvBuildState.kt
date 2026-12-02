@@ -6,7 +6,10 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.nx.android.R
+import com.nx.android.data.AppLocale
 import com.nx.android.domain.environment.EnvironmentSetup
+import com.nx.android.s2a.SpaceShortage
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.concurrent.thread
@@ -26,6 +29,7 @@ import kotlin.concurrent.thread
 class EnvBuildState @Inject constructor(
     private val env: EnvironmentSetup,
     private val envCheck: EnvCheckState,
+    private val locale: AppLocale,
 ) {
 
     /** The environment is being built */
@@ -72,7 +76,12 @@ class EnvBuildState @Inject constructor(
                 Log.e("Nx2aEnv", "the environment could not be built: ${e.message}")
                 post {
                     running = false
-                    error = e.message ?: e.javaClass.simpleName
+                    // a space failure says how much is needed, how much is free and what to clear (the spec's
+                    // own words); anything else is shown as it came
+                    error = when (e) {
+                        is SpaceShortage -> locale.str(R.string.env_space_short, e.needMB, e.freeMB)
+                        else -> e.message ?: e.javaClass.simpleName
+                    }
                     envCheck.preparing = false
                     envCheck.refresh()
                 }

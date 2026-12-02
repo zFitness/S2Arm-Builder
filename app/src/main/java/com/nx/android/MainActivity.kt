@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var firmwareRepo: FirmwareRepository
     @Inject lateinit var envCheck: EnvCheckState
     @Inject lateinit var envBuild: EnvBuildState
+    @Inject lateinit var keysStore: com.nx.android.data.KeysStore
     @Inject lateinit var update: UpdateState
     /** 页面状态快照：构建页/库页的事实落一份文件（原给助手读；agent 已砍，快照机制保留） */
     @Inject lateinit var pageState: PageStateStore
@@ -147,6 +148,8 @@ class MainActivity : ComponentActivity() {
         GamepadScan.start(this)   // 顶栏的手柄入口要知道有几只手柄接着
         launchTab = intent?.getIntExtra(EXTRA_TAB, 0) ?: 0
         launchBuildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty()
+        // 已存 keys（含 R0 时代的拷贝）先认下：引导与顶栏读到的就是这一份，不再问
+        keysStore.adopt()
         if (!prefs.bool(PrefsStore.OB_COMPLETED)) onboarding.open()
         AppLog.init(this)
         port.attach()   // a port the system killed shows up as interrupted
@@ -178,7 +181,13 @@ class MainActivity : ComponentActivity() {
         onAskStorage = { askStorage() },
         onAskBattery = { askBattery() },
         storageOk = { onboarding.storageOk },
-        onSetKeys = { prefs.writeKeys(it); envCheck.refresh() },
+        // keys 选一次永久记住：拷进 App 私有目录（files/build/prod.keys），设置指向那份拷贝
+        onSetKeys = {
+            runCatching { keysStore.import(File(it)) }
+                .onFailure { e -> toast(locale.str(R.string.onb_keys_unreadable, it)) }
+            envCheck.refresh()
+        },
+        onClearKeys = { keysStore.clear(); envCheck.refresh() },
         onStartPort = { file, cfg ->
             // 没有「所有文件访问」权限就读不到游戏文件（重装 App 后会掉）：移植会死在半个 Python 栈里，先说清楚
             if (port.running) {
