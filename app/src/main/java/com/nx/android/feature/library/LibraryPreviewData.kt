@@ -58,17 +58,69 @@ internal val previewGames = listOf(
     PreviewGame(previewEntry("0100000000040000", "Dragon Ball Xenoverse 2"), GameStatus.DONE),
 )
 
-/** 预览里的状态：按 title ID 找，找不到就是没构建过 */
-internal val previewStatus: (GameEntry) -> GameStatus = { e ->
-    previewGames.firstOrNull { it.entry.titleId == e.titleId }?.status ?: GameStatus.NOT_PORTED
-}
+/** 预览里的卡片墙（library-emulator-ui）：可玩 / 构建中 / 已就位 / 已安装 / 未构建 / 失败各一张 */
+internal val previewCards = listOf(
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000010000", name = "Hades II",
+        state = com.nx.android.domain.CardState.PLAYABLE,
+        placed = com.nx.android.domain.PlacedGame(
+            "0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000", "Hades II",
+            "/data/releases/u/game.apk", "/data/releases/u", placedAt = 1735689600000L),
+        installed = com.nx.android.domain.InstalledGame(
+            "0100000000010000", "org.s2arm.game.t0100000000010000", "Hades II",
+            lastUpdateTime = 1735689600000L),
+        entry = previewGames[0].entry,
+        lastBuildAt = 1735689600000L,
+    ),
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000020000", name = "Super Mario Odyssey",
+        state = com.nx.android.domain.CardState.BUILDING,
+        build = com.nx.android.domain.BuildFact(
+            "0100000000020000", "/sdcard/Download/Super Mario Odyssey.nsp", "preview-build",
+            com.nx.android.domain.porting.PortPhase.RUNNING, 1735690000000L),
+        entry = previewGames[1].entry,
+        lastBuildAt = 1735690000000L,
+    ),
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000030000", name = "Metroid Dread",
+        state = com.nx.android.domain.CardState.PLACED,
+        placed = com.nx.android.domain.PlacedGame(
+            "0100000000030000", "/storage/emulated/0/S2Arm/Games/0100000000030000", "Metroid Dread",
+            "/data/releases/v/game.apk", "/data/releases/v", placedAt = 1735680000000L),
+        entry = previewGames[2].entry,
+        lastBuildAt = 1735680000000L,
+    ),
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000040000", name = "Dragon Ball Xenoverse 2",
+        state = com.nx.android.domain.CardState.INSTALLED,
+        installed = com.nx.android.domain.InstalledGame(
+            "0100000000040000", "org.s2arm.game.t0100000000040000", "Dragon Ball Xenoverse 2",
+            lastUpdateTime = 1735670000000L),
+        lastBuildAt = 1735670000000L,
+    ),
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000050000", name = "Celeste",
+        state = com.nx.android.domain.CardState.NOT_BUILT,
+        sourcePath = "/sdcard/Download/Celeste.nsp",
+    ),
+    com.nx.android.domain.LibraryCard(
+        titleId = "0100000000060000", name = "Hollow Knight",
+        state = com.nx.android.domain.CardState.FAILED,
+        build = com.nx.android.domain.BuildFact(
+            "0100000000060000", "/sdcard/Download/Hollow Knight.nsp", "preview-failed",
+            com.nx.android.domain.porting.PortPhase.FAILED, 1735660000000L,
+            reason = "移植被信号 9 杀死（多半是系统把内存收走了：清出内存再发起一次）"),
+        sourcePath = "/sdcard/Download/Hollow Knight.nsp",
+        lastBuildAt = 1735660000000L,
+    ),
+)
 
 /** 预览里的动作：点了什么都不做 */
 internal fun previewActions() = LibraryActions(
     onSelect = {},
-    onBuild = {},
-    onRun = {},
-    onInstall = {},
-    onViewBuild = {},
-    onConfigure = {},
+    onAction = {},
+    onCancelBuild = {},
+    onDetails = {},
+    onViewLog = {},
+    onEmptyBuild = {},
 )

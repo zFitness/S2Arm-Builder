@@ -1,5 +1,6 @@
 package com.nx.android.feature.library
 
+import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,13 +17,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -31,18 +38,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nx.android.R
 import com.nx.android.agent.ui.AgentEntry
 import com.nx.android.app.AppActions
+import com.nx.android.appstate.BuildToPlayCoordinator
 import com.nx.android.appstate.LibraryState
 import com.nx.android.appstate.PortState
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.PreviewSurface
+import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.nav.NavHint
 import com.nx.android.core.ui.nav.NavHintBar
 import com.nx.android.core.ui.nav.NavKey
 import com.nx.android.core.ui.nav.OnNavKey
-import com.nx.android.data.library.GameProfile
+import com.nx.android.core.ui.theme.NxPalette
+import com.nx.android.domain.CardState
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
-import com.nx.android.domain.GameEntry
-import com.nx.android.domain.GameStatus
+import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.feature.filepicker.PickerMode
 import com.nx.android.feature.filepicker.PickerRequest
@@ -51,11 +60,12 @@ import kotlinx.coroutines.delay
 import java.io.File
 
 /**
- * 游戏库：主机式行视图——横向瓦片（88/128dp），选中的放大，选中游戏铺满背景并在左下给出详情面板（大标题、
- * 状态、▶ 构建、配置与安装的圆钮）。移植配置从右侧全高滑入。
+ * 游戏库：模拟器式卡片墙（library-emulator-ui）——网格卡片（图标 / 标题 / 状态徽章 / 最近构建时间），
+ * 五态由设备联合推导（Games 目录扫描 × PackageManager × 构建会话），点卡片直接玩。
  *
- * 这一层是有状态的（它读库、读移植、读正在玩的游戏）；画的那部分在 [LibraryContent] 里，是无状态的，
- * 所以预览可以单独看它。
+ * 替换的是上游的主机式行视图（横向瓦片 + 左下详情）：页面骨架保留——顶栏 / 背景 / 空态 /
+ * 按键提示 / 详情面板（从卡片的 ⓘ 进，进阶操作都在那）。这一层是有状态的（它读库、读移植）；
+ * 画的那部分在 [LibraryContent] 里，是无状态的，所以预览可以单独看它。
  */
 @Composable
 fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
@@ -74,9 +84,9 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         }
     }
 
-    val visible = uiState?.games ?: lib.visible()
+    val cards = uiState?.cards ?: lib.cards
     val heroIndex = uiState?.heroIndex ?: lib.heroIndex
-    LaunchedEffect(visible.size) { viewModel?.selectHero(heroIndex, visible.size) ?: lib.selectHero(heroIndex, visible.size) }
+    LaunchedEffect(cards.size) { viewModel?.selectHero(heroIndex, cards.size) ?: lib.selectHero(heroIndex, cards.size) }
 
     val locale = LocalAppLocale.current
 
@@ -84,11 +94,14 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
     val padDevices by GamepadScan.devices.collectAsStateWithLifecycle()
     val padConnected = padDevices.isNotEmpty()
 
+    // 网格列数：手柄上下导航按它跨行（与 CardWall 的 GridCells.Fixed 同一个数）
+    val columns = maxOf(2, (LocalConfiguration.current.screenWidthDp - 48) / 190)
+
     /**
-     * 开始构建：源文件在就直接带过去；不在了（玩家把它挪走腾空间去了）就请他重新选一个。
+     * 构建 / 重试：源文件在就直接带过去；不在了（玩家把它挪走腾空间去了）就请他重新选一个。
      */
-    fun build(e: GameEntry) {
-        val src = e.source
+    fun buildCard(card: LibraryCard) {
+        val src = card.sourcePath?.let { File(it) }?.takeIf { it.isFile }
         if (src != null) {
             viewModel?.setBuildTarget(src) ?: run { lib.buildsTarget = src }
             onGoBuilds()
@@ -96,7 +109,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
             onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
                 locale.str(R.string.builds_choose_game_file),
                 onPicked = { f ->
-                    if (LibraryLogic.sourceMatchesTitle(f.name, e.titleId)) {
+                    if (LibraryLogic.sourceMatchesTitle(f.name, card.titleId)) {
                         viewModel?.setBuildTarget(f) ?: run { lib.buildsTarget = f }; onGoBuilds()
                     } else {
                         actions.onToast(locale.str(R.string.lib_source_mismatch))
@@ -105,90 +118,113 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         }
     }
 
-    val libraryActions = LibraryActions(
-        onSelect = { i ->
-            if (i == heroIndex) viewModel?.selectGame(visible.getOrNull(i)) ?: run { lib.selected = visible.getOrNull(i) }
-            else viewModel?.selectHero(i, visible.size) ?: lib.selectHero(i, visible.size)
-        },
-        onBuild = { e -> build(e) },
-        onRun = { e -> e.pack?.let { actions.onRun(it.pack, e.label) } },
-        // 玩（R5）：拉起游戏 app 直接起局；没装 / 被停用 / 起不来由 MainActivity 说人话
-        onPlay = { e -> actions.onPlayGame(e) },
-        // 装机引导：装已就位的 game.apk（就位目录的兄弟文件优先，私有 release 兜底）
-        onInstall = { e -> e.placed?.let { actions.onInstallApk(it.installSource() ?: File(it.apkPath)) } },
-        onViewBuild = { e ->
-            // 正在构建：去构建页看进度（第一次构建还没有源文件的记忆，就带着正在跑的那个）
-            val target = e.source ?: port.gameFile.takeIf { port.running }?.let { File(it) }
-            viewModel?.setBuildTarget(target) ?: run { lib.buildsTarget = target }
-            onGoBuilds()
-        },
-        onConfigure = { e -> viewModel?.selectGame(e) ?: run { lib.selected = e } },
-    )
+    // 取消构建要先问一句（与构建页同一个问法）：这会掐掉正在跑的构建，误点了就没了
+    var confirmCancel by remember { mutableStateOf(false) }
 
     /**
-     * 移动选中的游戏：库里没有游戏时不动（不越界，也不崩）。
+     * 点卡片 = 主操作：可玩 / 已安装直接起局（无中间确认页），已就位走安装引导，
+     * 构建中去看进度，失败 / 未构建去构建（重试带同一源）。
      */
-    fun moveHero(delta: Int) {
-        if (visible.isEmpty()) return
-        val next = (heroIndex + delta).coerceIn(0, visible.size - 1)
-        viewModel?.selectHero(next, visible.size) ?: lib.selectHero(next, visible.size)
-    }
-
-    /** 这个游戏的状态 */
-    fun statusOf(e: GameEntry): GameStatus = lib.statusOf(e)
-
-    /** 已就位卡的游戏 app 安装态（随库扫描刷新；还没查出来是 null） */
-    fun gameAppOf(e: GameEntry): com.nx.android.domain.GameAppInstall? = lib.gameAppInstalls[e.titleId]
-
-    /**
-     * 主动作：把选中的游戏跑起来 / 去构建 / 看构建的进度 / 装已就位的 APK / 玩。
-     *
-     * 与左下角那个主按钮同一条路（`mainActionOf`）。占用不在这里拦：点了会被门拒绝并说明。
-     * port-nx2a-app-shell（design D3）：RUN 拉起的是内嵌 player，入口已随主按钮一起隐藏；
-     * 已就位卡的 PLAY 拉起 S2Arm 游戏 app（R5 接的那扇门）。
-     */
-    fun runMainAction() {
-        val entry = visible.getOrNull(heroIndex) ?: return
-        when (mainActionOf(statusOf(entry), gameAppOf(entry))) {
-            MainAction.VIEW_BUILD -> libraryActions.onViewBuild(entry)
-            MainAction.RUN -> Unit   // 内嵌 player 已砍（port-nx2a-app-shell）：待 S2Arm 游戏 app 接入后恢复
-            MainAction.PLAY -> libraryActions.onPlay(entry)
-            MainAction.INSTALL -> libraryActions.onInstall(entry)
-            MainAction.BUILD -> libraryActions.onBuild(entry)
+    fun cardAction(card: LibraryCard) {
+        when (card.state) {
+            // 玩（R5）：拉起游戏 app 直接起局；没装 / 被停用 / 起不来由 MainActivity 说人话
+            CardState.PLAYABLE -> card.placed?.let { actions.onPlayPlaced(it) }
+            // 已安装未就位：包在就能玩——用包名直接拉起（游戏 app 自己解 titleId）
+            CardState.INSTALLED -> card.installed?.let { actions.onPlayPackage(it.packageName) }
+            // 装机引导：装已就位的 game.apk（就位目录的兄弟文件优先，私有 release 兜底）
+            CardState.PLACED -> card.placed?.let { actions.onInstallApk(it.installSource() ?: File(it.apkPath)) }
+            CardState.BUILDING -> {
+                // 去看进度：目标带上在跑的那个（与上游「查看构建」同一条路）
+                val target = port.gameFile.takeIf { port.running }?.let { File(it) }
+                viewModel?.setBuildTarget(target) ?: run { lib.buildsTarget = target }
+                onGoBuilds()
+            }
+            CardState.FAILED, CardState.NOT_BUILT -> buildCard(card)
         }
     }
 
+    val libraryActions = LibraryActions(
+        onSelect = { i -> viewModel?.selectHero(i, cards.size) ?: lib.selectHero(i, cards.size) },
+        onAction = { card -> cardAction(card) },
+        onCancelBuild = { confirmCancel = true },
+        onDetails = { card ->
+            card.entry?.let { e -> viewModel?.selectGame(e) ?: run { lib.selected = e } }
+        },
+        onViewLog = {
+            // 日志在构建页（历史里有那一局）：目标带上失败那局的源
+            onGoBuilds()
+        },
+        onEmptyBuild = {
+            // 空态引导（spec：发起首个构建）：选游戏源 → 构建页
+            onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+                locale.str(R.string.builds_choose_game_file),
+                onPicked = { f ->
+                    viewModel?.setBuildTarget(f) ?: run { lib.buildsTarget = f }
+                    onGoBuilds()
+                }))
+        },
+    )
+
     /**
-     * 手柄导航：左右移动选中的游戏，确认键打开它的配置面板。
-     *
-     * 走的是库里已有的那套：移动就是改 heroIndex（瓦片行的滚动与放大都跟着它），
-     * 确认就是主按钮那个动作，Start 就是「点已选中的那个瓦片」——手柄与手指走同一条路。
+     * 移动选中的卡片：库里没有卡片时不动（不越界，也不崩）。
+     */
+    fun moveHero(delta: Int) {
+        if (cards.isEmpty()) return
+        val next = (heroIndex + delta).coerceIn(0, cards.size - 1)
+        viewModel?.selectHero(next, cards.size) ?: lib.selectHero(next, cards.size)
+    }
+
+    /**
+     * 手柄导航：四向移动选中的卡片（上下按网格列数跨行），确认键 = 点卡片（主操作），
+     * Start 开详情面板。手柄与手指走同一条路。
      */
     OnNavKey(enabled = navActive) { key ->
         when (key) {
             NavKey.Left -> moveHero(-1)
             NavKey.Right -> moveHero(+1)
-            NavKey.Confirm -> runMainAction()
-            NavKey.Menu -> libraryActions.onSelect(heroIndex)
+            NavKey.Up -> moveHero(-columns)
+            NavKey.Down -> moveHero(+columns)
+            NavKey.Confirm -> cards.getOrNull(heroIndex)?.let { cardAction(it) }
+            NavKey.Menu -> cards.getOrNull(heroIndex)?.entry?.let { e ->
+                viewModel?.selectGame(e) ?: run { lib.selected = e }
+            }
             else -> {}
         }
     }
 
     LibraryContent(
-        entries = visible,
+        cards = cards,
         heroIndex = heroIndex,
-        statusOf = { statusOf(it) },
-        gameAppOf = { gameAppOf(it) },
+        columns = columns,
+        // 构建中卡片的实时阶段 / 进度：PortState 直读，与构建页日志同源（R3 的 --events 流）
+        liveStage = port.stageName,
+        liveProgress = port.progress,
+        iconLoader = { card, size -> lib.cardIcon(card, size) },
         // 自动安装链（build-to-play-automation）：已就位卡的链状态（安装中 / 失败原因）
-        chainOf = { e -> e.placed?.let { actions.autoInstallOf(it.titleId) } },
-        profileOf = { lib.profileOf(it) },
-        portProgress = port.progress,
+        chainOf = { card -> actions.autoInstallOf(card.titleId) },
         actions = libraryActions,
         navActive = navActive,
         padConnected = padConnected,
         onOpenAgent = onOpenAgent,
         agentVisible = agentVisible,
     )
+
+    // 取消构建的确认框：与构建页同一个问法（结果卡与进度卡上是同一个动作）
+    if (confirmCancel) {
+        AlertDialog(
+            onDismissRequest = { confirmCancel = false },
+            title = { Text(stringResource(R.string.builds_cancel_confirm_title)) },
+            text = { Text(stringResource(R.string.builds_cancel_confirm_text)) },
+            confirmButton = {
+                TextButton(onClick = { confirmCancel = false; actions.onCancelPort() }) {
+                    Text(stringResource(R.string.builds_cancel_port), color = NxPalette.Danger)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmCancel = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
 
     // 配置面板不在这里画：它要盖住顶栏，所以由页面的根（MainScreen）在最上层画（见 ui/App.kt）
 }
@@ -204,46 +240,49 @@ fun LibraryRoute(viewModel: LibraryViewModel, port: PortState,
         navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible)
 }
 
-/** 页面上的动作：选一个游戏、构建、运行、玩（拉起游戏 app）、装已就位的 APK、看正在跑的构建、开配置 */
+/**
+ * 页面上的动作：选一张卡、点卡片（主操作）、取消构建、开详情、看日志、空态发起首个构建。
+ */
 internal data class LibraryActions(
     val onSelect: (Int) -> Unit,
-    val onBuild: (GameEntry) -> Unit,
-    val onRun: (GameEntry) -> Unit,
-    val onInstall: (GameEntry) -> Unit,
-    val onViewBuild: (GameEntry) -> Unit,
-    val onConfigure: (GameEntry) -> Unit,
-    val onPlay: (GameEntry) -> Unit = {},
+    val onAction: (LibraryCard) -> Unit,
+    val onCancelBuild: (LibraryCard) -> Unit,
+    val onDetails: (LibraryCard) -> Unit,
+    val onViewLog: (LibraryCard) -> Unit,
+    val onEmptyBuild: () -> Unit,
 )
 
 /**
- * 库页画的那一层：空态、瓦片行、左下详情。
+ * 库页画的那一层：空态、卡片墙、右下角的按键提示。
  *
- * 无状态——只有列表、选中项、状态与动作；状态从哪来（库里、还是在构建）与动作要做什么（跳构建页、
- * 跑起来），都由外面给。所以预览可以拿假数据单独看它。
+ * 无状态——只有卡片列表、选中项与动作；状态从哪来（设备联合推导、还是在构建）与动作要做什么
+ *（拉起游戏 app、跳构建页），都由外面给。所以预览可以拿假数据单独看它。
  */
 @Composable
 internal fun LibraryContent(
-    entries: List<GameEntry>,
+    cards: List<LibraryCard>,
     heroIndex: Int,
-    statusOf: (GameEntry) -> GameStatus,
-    gameAppOf: (GameEntry) -> com.nx.android.domain.GameAppInstall? = { null },
-    chainOf: (GameEntry) -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null },
-    profileOf: (String) -> GameProfile? = { null },
-    portProgress: Float,
+    columns: Int,
+    liveStage: String,
+    liveProgress: Float,
+    iconLoader: (LibraryCard, Int) -> Bitmap?,
+    chainOf: (LibraryCard) -> BuildToPlayCoordinator.Ui?,
     actions: LibraryActions,
     navActive: Boolean = false,
     padConnected: Boolean = false,
     onOpenAgent: () -> Unit = {},
     agentVisible: Boolean = true,
 ) {
-    val sel = entries.getOrNull(heroIndex)
-    // 提示条上确认键那一项写的文案：与左下角主按钮完全一样（同一个 mainActionOf）
-    val mainLabel = sel?.let { e -> mainActionLabel(mainActionOf(statusOf(e), gameAppOf(e))) }
+    val sel = cards.getOrNull(heroIndex)
+    // 提示条上确认键那一项写的文案：与点卡片的动作完全一样（同一个 cardActionLabel）
+    val mainLabel = sel?.let { cardActionLabel(it) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
-        if (entries.isEmpty()) {
-            // 空态：架子上的几个空位、一句提示、支持的格式。没有按钮——加游戏的路只有构建页那一条
+        if (cards.isEmpty()) {
+            // 空态：架子上的几个空位、一句提示、支持的格式、发起首个构建的入口。
+            // （与上游的差异：上游空态没有按钮——加游戏只有构建页一条路；卡片墙按 spec 把
+            // 「发起首个构建」的入口补在引导里。）
             // 插画在左、文案在右（这 app 只横屏）。竖排的话中间那一小坨浮在一大片黑里，
             // 两边全是空的；并排之后整块内容占住画面的一半，架子也看得清。
             // 窗口窄到并排放不下（分屏）时，退回竖排居中。
@@ -258,13 +297,19 @@ internal fun LibraryContent(
                         ) {
                             EmptyShelf()
                             Spacer(Modifier.width(36.dp))
-                            EmptyCopy(Alignment.Start, TextAlign.Start)
+                            Column {
+                                EmptyCopy(Alignment.Start, TextAlign.Start)
+                                Spacer(Modifier.height(18.dp))
+                                CapsuleButton(stringResource(R.string.lib_empty_build), actions.onEmptyBuild)
+                            }
                         }
                     } else {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyShelf()
                             Spacer(Modifier.height(26.dp))
                             EmptyCopy(Alignment.CenterHorizontally, TextAlign.Center)
+                            Spacer(Modifier.height(18.dp))
+                            CapsuleButton(stringResource(R.string.lib_empty_build), actions.onEmptyBuild)
                         }
                     }
                 }
@@ -272,25 +317,21 @@ internal fun LibraryContent(
             return@Column
         }
         Spacer(Modifier.height(10.dp))
-        HeroRow(entries, heroIndex, statusOf, portProgress) { i -> actions.onSelect(i) }
-        Spacer(Modifier.weight(1f))
-        sel?.let { entry ->
-            HeroDetails(
-                entry = entry,
-                profile = profileOf(entry.titleId),
-                status = statusOf(entry),
-                gameApp = gameAppOf(entry),
-                chain = chainOf(entry),
-                portProgress = portProgress,
-                onBuild = { actions.onBuild(entry) },
-                onRun = { actions.onRun(entry) },
-                onPlay = { actions.onPlay(entry) },
-                onInstall = { actions.onInstall(entry) },
-                onViewBuild = { actions.onViewBuild(entry) },
-                onConfigure = { actions.onConfigure(entry) },
-            )
-        }
-        Spacer(Modifier.height(18.dp))
+        CardWall(
+            cards = cards,
+            selectedIndex = heroIndex,
+            columns = columns,
+            liveStage = liveStage,
+            liveProgress = liveProgress,
+            iconLoader = iconLoader,
+            chainOf = chainOf,
+            onSelect = actions.onSelect,
+            onAction = actions.onAction,
+            onCancelBuild = actions.onCancelBuild,
+            onDetails = actions.onDetails,
+            onViewLog = actions.onViewLog,
+            modifier = Modifier.weight(1f),
+        )
     }
     // 右下角这一摞：助手的入口在最下面，贴着角；按键提示在它上面一行。
     // 提示条比入口宽，所以入口靠右对齐（Column 宽的是提示条），右边缘始终在角上。
@@ -301,13 +342,13 @@ internal fun LibraryContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AnimatedVisibility(
-                visible = navActive && padConnected && entries.isNotEmpty(),
+                visible = navActive && padConnected && cards.isNotEmpty(),
                 enter = fadeIn(), exit = fadeOut(),
             ) {
                 NavHintBar(
                     listOfNotNull(
-                        NavHint("←→", stringResource(R.string.ui_nav_move)),
-                        // 确认键那一项写的与主按钮一样：运行 / 构建 / 查看构建 / 更新运行库
+                        NavHint("←→↑↓", stringResource(R.string.ui_nav_move)),
+                        // 确认键那一项写的与点卡片一样：玩 / 安装 APK / 查看构建 / 重试 / 构建
                         mainLabel?.let { NavHint("A", it) },
                         NavHint("Start", stringResource(R.string.ui_nav_details)),
                         NavHint("L/R", stringResource(R.string.ui_nav_tabs)),
@@ -322,31 +363,37 @@ internal fun LibraryContent(
     }
 }
 
-/** 预览：有游戏的库页（选中第二个：构建中的那个） */
-@Preview(name = "Library with games", widthDp = 1280, heightDp = 800, showBackground = true)
+/** 预览：有游戏的卡片墙（六态各一张，选中第二个：构建中的那个） */
+@Preview(name = "Library card wall", widthDp = 1280, heightDp = 800, showBackground = true)
 @Composable
 private fun LibraryContentPreview() {
     PreviewSurface {
         LibraryContent(
-            entries = previewGames.map { it.entry },
+            cards = previewCards,
             heroIndex = 1,
-            statusOf = previewStatus,
-            portProgress = 0.42f,
+            columns = 4,
+            liveStage = "安卓出包",
+            liveProgress = 0.42f,
+            iconLoader = { _, _ -> null },
+            chainOf = { null },
             actions = previewActions(),
         )
     }
 }
 
-/** 预览：空库（架子上几个空位）——平板横放，并排 */
+/** 预览：空库（架子上几个空位 + 发起首个构建的入口）——平板横放，并排 */
 @Preview(name = "Library empty", widthDp = 1280, heightDp = 800, showBackground = true)
 @Composable
 private fun LibraryEmptyPreview() {
     PreviewSurface {
         LibraryContent(
-            entries = emptyList(),
+            cards = emptyList(),
             heroIndex = 0,
-            statusOf = previewStatus,
-            portProgress = 0f,
+            columns = 4,
+            liveStage = "",
+            liveProgress = 0f,
+            iconLoader = { _, _ -> null },
+            chainOf = { null },
             actions = previewActions(),
         )
     }
@@ -358,25 +405,13 @@ private fun LibraryEmptyPreview() {
 private fun LibraryEmptyPortraitPreview() {
     PreviewSurface {
         LibraryContent(
-            entries = emptyList(),
+            cards = emptyList(),
             heroIndex = 0,
-            statusOf = previewStatus,
-            portProgress = 0f,
-            actions = previewActions(),
-        )
-    }
-}
-
-/** 预览：横屏手机上的空库——并排，插画与文案都在屏内 */
-@Preview(name = "Library empty landscape", widthDp = 780, heightDp = 360, showBackground = true)
-@Composable
-private fun LibraryEmptyLandscapePreview() {
-    PreviewSurface {
-        LibraryContent(
-            entries = emptyList(),
-            heroIndex = 0,
-            statusOf = previewStatus,
-            portProgress = 0f,
+            columns = 2,
+            liveStage = "",
+            liveProgress = 0f,
+            iconLoader = { _, _ -> null },
+            chainOf = { null },
             actions = previewActions(),
         )
     }

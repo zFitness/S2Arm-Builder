@@ -4,32 +4,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import com.nx.android.R
-import com.nx.android.core.ui.theme.NxPalette
 import com.nx.android.data.library.GameProfile
-import com.nx.android.domain.GameStatus
 import com.nx.android.domain.Ported
 
 /**
- * 库页的小词与颜色：状态的名字与颜色、卡片上的几个标记、封面的两个颜色。
+ * 库页的小词与颜色：卡片上的几个标记、封面的两个颜色。
  *
  * 都是纯函数（除了读字符串的那几个），所以预览可以直接用它们，不碰任何状态对象。
+ * （library-emulator-ui：GameStatus 的状态名 / 颜色随卡片墙换成 CardState 的，
+ * 在 CardWall.kt；这里剩的是详情与封面共用的部分。）
  */
-
-/** 状态的颜色：能玩是绿的，构建中是黄的，其余是灰的 */
-internal fun statusColor(s: GameStatus) = when (s) {
-    GameStatus.NOT_PORTED -> NxPalette.Unbuilt
-    GameStatus.PORTING -> NxPalette.Building
-    GameStatus.DONE -> NxPalette.Ready
-    GameStatus.PLACED -> NxPalette.Ready
-}
-
-@Composable
-internal fun statusLabel(s: GameStatus): String = when (s) {
-    GameStatus.NOT_PORTED -> stringResource(R.string.common_not_ported)
-    GameStatus.PORTING -> stringResource(R.string.common_porting)
-    GameStatus.DONE -> stringResource(R.string.common_done)
-    GameStatus.PLACED -> stringResource(R.string.lib_placed_status)
-}
 
 /**
  * 这款游戏需要什么：图形接口（OpenGL ES 的游戏手机自己画，Vulkan 的游戏走回放）、能不能局域联机、

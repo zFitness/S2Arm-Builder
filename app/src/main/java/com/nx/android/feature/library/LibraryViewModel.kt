@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.runtime.snapshotFlow
 import com.nx.android.appstate.LibraryState
 import com.nx.android.domain.GameEntry
+import com.nx.android.domain.LibraryCard
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import java.io.File
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.stateIn
 /** Restorable-sized view of library navigation and scan state. */
 data class LibraryUiState(
     val games: List<GameEntry> = emptyList(),
+    /** 卡片墙（library-emulator-ui）：设备联合推导的五态卡列表 */
+    val cards: List<LibraryCard> = emptyList(),
     val scanning: Boolean = false,
     val heroIndex: Int = 0,
     val selectedTitleId: String? = null,
@@ -28,6 +31,7 @@ class LibraryViewModel @Inject constructor(
     val uiState: StateFlow<LibraryUiState> = snapshotFlow {
         LibraryUiState(
             games = library.games,
+            cards = library.cards,
             scanning = library.scanning,
             heroIndex = library.heroIndex,
             selectedTitleId = library.selected?.titleId,

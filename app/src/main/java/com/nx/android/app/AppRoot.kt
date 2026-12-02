@@ -171,6 +171,10 @@ data class AppActions(
     val onInstallApk: (File) -> Unit = {},
     // 玩（R5）：拉起已就位游戏对应的游戏 app 直接起局；没装 / 被停用 / 起不来说人话
     val onPlayGame: (GameEntry) -> Unit = {},
+    // 玩（卡片墙）：可玩态卡片点卡直接起局（就位产物为凭，与 onPlayGame 同一条 R5 链路）
+    val onPlayPlaced: (com.nx.android.domain.PlacedGame) -> Unit = {},
+    // 玩（卡片墙）：已安装未就位卡片点卡用包名直接拉起（包名来自 PackageManager 扫描）
+    val onPlayPackage: (String) -> Unit = {},
     // 构建后自动安装（build-to-play-automation）：开 = 就位后自动装游戏 app（默认开）；关 = 就位完成即止
     val autoInstall: () -> Boolean = { true },
     val onSetAutoInstall: (Boolean) -> Unit = {},
@@ -519,9 +523,14 @@ fun MainScreen(
     val environmentCheckViewModel: EnvironmentCheckViewModel = hiltViewModel()
     val environmentCheckUiState by environmentCheckViewModel.uiState.collectAsStateWithLifecycle()
 
-    // 选中游戏的背景铺满整块屏幕：顶栏透明画在图上，三个 tab 共用这层背景
+    // 选中卡片的背景铺满整块屏幕：顶栏透明画在图上，三个 tab 共用这层背景
+    //（library-emulator-ui：背景跟卡片墙的选中卡走；已就位的卡用产物里的 icon.jpg 做磨砂封面）
     Box(Modifier.fillMaxSize()) {
-        HeroBackground(lib.visible().getOrNull(lib.heroIndex), Modifier)
+        HeroBackground(
+            lib.selectedCard?.name,
+            lib.selectedCard?.placed?.let { File(it.path, "icon.jpg").absolutePath },
+            Modifier,
+        )
         Column(Modifier.fillMaxSize()) {
             TopBar(
                 selected = tab,
@@ -633,7 +642,8 @@ fun MainScreen(
         }
         // 助手看得见的页面状态：写进一份快照文件（原给助手读；agent 已砍，快照机制保留——
         // 它记的是「玩家此刻在哪一页哪一局」，后续的构建核心接入还用得上）
-        val hero = lib.visible().getOrNull(lib.heroIndex)
+        //（library-emulator-ui：库页的事实跟卡片墙的选中卡走）
+        val hero = lib.selectedCard
         val buildGame = buildsViewModel.gameInfo.info
         val lastRecord = port.history.firstOrNull()
         LaunchedEffect(
@@ -646,7 +656,7 @@ fun MainScreen(
                 last = lastBuildOf(port, lastRecord, lib, AppPaths(padCtx).nxHome),
             )
             val state = when (Tab.entries[tab]) {
-                Tab.LIBRARY -> PageState("library", hero?.titleId.orEmpty(), hero?.label.orEmpty(), facts)
+                Tab.LIBRARY -> PageState("library", hero?.titleId.orEmpty(), hero?.name.orEmpty(), facts)
                 Tab.BUILDS -> PageState("builds", buildGame?.titleId.orEmpty(), buildGame?.name.orEmpty(), facts)
             }
             pageState.setMain(state)

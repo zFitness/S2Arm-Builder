@@ -228,6 +228,10 @@ class MainActivity : ComponentActivity() {
         onInstallApk = { apk -> installApk(apk) },
         // 玩（R5）：拉起游戏 app 直接起局
         onPlayGame = { e -> playPlaced(e) },
+        // 玩（卡片墙）：可玩态卡片点卡直接起局（同一条 R5 链路，只是入口是卡片）
+        onPlayPlaced = { placed -> playPlaced(placed) },
+        // 玩（卡片墙）：已安装未就位卡片用包名直接拉起（包名来自 PackageManager 扫描，设备事实）
+        onPlayPackage = { pkg -> playPackage(pkg) },
         // 构建后自动安装（build-to-play-automation）：默认开；关 = 就位完成即止（R4 手动链）
         autoInstall = { prefs.bool(PrefsStore.AUTO_INSTALL, true) },
         onSetAutoInstall = { on -> prefs.put(PrefsStore.AUTO_INSTALL, on) },
@@ -291,7 +295,25 @@ class MainActivity : ComponentActivity() {
      */
     private fun playPlaced(e: com.nx.android.domain.GameEntry) {
         val placed = e.placed ?: return
-        when (val r = gameApps.launch(placed)) {
+        playPlaced(placed)
+    }
+
+    /** 玩（卡片墙）：可玩态卡片点卡直接起局——与详情页的「玩」同一条 R5 链路 */
+    private fun playPlaced(placed: com.nx.android.domain.PlacedGame) {
+        reportPlay(gameApps.launch(placed))
+    }
+
+    /**
+     * 玩（卡片墙）：已安装未就位的卡片用包名直接拉起（包名来自 PackageManager 扫描，设备事实）。
+     * 游戏 app 自己从包名解 titleId 起局；就位产物不在时它自己的红字会说（不静默）。
+     */
+    private fun playPackage(pkg: String) {
+        reportPlay(gameApps.launchPackage(pkg))
+    }
+
+    /** 拉起结果的统一回话：成了不说什么（游戏 app 已前台），败了说人话，不静默 */
+    private fun reportPlay(r: com.nx.android.domain.PlayResult) {
+        when (r) {
             is com.nx.android.domain.PlayResult.Started -> Unit   // 游戏 app 前台起局
             is com.nx.android.domain.PlayResult.NotInstalled ->
                 toast(locale.str(R.string.play_not_installed))

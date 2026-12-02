@@ -459,6 +459,16 @@
     <string name="lib_game_still_running">“%1$s” is running — its picture is back in front; nothing was started</string>
     <string name="lib_empty_title">The library is empty</string>
     <string name="lib_empty_hint">Pick a game file on the build page; it shows up here right away.</string>
+    <string name="lib_empty_build">Build the first game</string>
+    <!-- The card wall's five states (library-emulator-ui) plus the failure state -->
+    <string name="card_state_not_built">Not built</string>
+    <string name="card_state_building">Building</string>
+    <string name="card_state_placed">Placed</string>
+    <string name="card_state_installed">Installed</string>
+    <string name="card_state_playable">Playable</string>
+    <string name="card_state_failed">Failed</string>
+    <string name="card_built_at">Built %1$s</string>
+    <string name="card_installed_at">Installed %1$s</string>
     <string name="lib_view_builds">See the build</string>
     <string name="lib_install_apk">Install APK</string>
     <string name="lib_play">Play</string>

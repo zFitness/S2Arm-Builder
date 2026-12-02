@@ -99,6 +99,22 @@ class GameAppLauncher @Inject constructor(
         }
     }
 
+    /**
+     * 已安装态卡片的拉起（library-emulator-ui）：包名来自 PackageManager 扫描（设备事实），
+     * 不经过就位产物。入口与 [launch] 同一个（游戏 app 的 MainActivity 从自己的包名解 titleId
+     * 直达起局，不传任何启动参数）；失败同样不静默。
+     */
+    fun launchPackage(pkg: String): PlayResult = try {
+        context.startActivity(
+            Intent().setComponent(ComponentName(pkg, GAME_MAIN_ACTIVITY))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        PlayResult.Started
+    } catch (e: ActivityNotFoundException) {
+        PlayResult.Failed(e.message ?: e.javaClass.simpleName)
+    } catch (e: SecurityException) {
+        PlayResult.Failed(e.message ?: e.javaClass.simpleName)
+    }
+
     companion object {
         /** 游戏 app 的直达入口（S2Arm android/app 的 MainActivity：单游戏包从包名解 titleId 直接起局） */
         const val GAME_MAIN_ACTIVITY = "org.s2arm.android.MainActivity"

@@ -458,6 +458,16 @@
     <string name="lib_game_still_running">《%1$s》正在运行——它的画面已带回前台，没有启动新游戏</string>
     <string name="lib_empty_title">游戏库是空的</string>
     <string name="lib_empty_hint">去构建页选一个游戏文件，它会立刻出现在这里。</string>
+    <string name="lib_empty_build">构建第一个游戏</string>
+    <!-- 卡片墙的五态（library-emulator-ui）与失败态 -->
+    <string name="card_state_not_built">未构建</string>
+    <string name="card_state_building">构建中</string>
+    <string name="card_state_placed">已就位</string>
+    <string name="card_state_installed">已安装</string>
+    <string name="card_state_playable">可玩</string>
+    <string name="card_state_failed">失败</string>
+    <string name="card_built_at">构建于 %1$s</string>
+    <string name="card_installed_at">装于 %1$s</string>
     <string name="lib_view_builds">查看构建</string>
     <string name="lib_install_apk">安装 APK</string>
     <string name="lib_play">玩</string>

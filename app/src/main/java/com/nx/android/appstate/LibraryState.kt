@@ -10,13 +10,19 @@ import com.nx.android.domain.GameCleanup
 import com.nx.android.domain.GameConfig
 import com.nx.android.domain.library.GameConfigRepository
 import com.nx.android.domain.library.GameLibraryRepository
+import com.nx.android.domain.BuildFact
 import com.nx.android.domain.GameEntry
+import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GameStatus
+import com.nx.android.domain.LibraryBoard
+import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.PackMover
 import com.nx.android.domain.PortablePack
 import com.nx.android.data.AppLog
+import com.nx.android.data.porting.BuildSessionRepository
 import com.nx.android.domain.Ported
+import com.nx.android.domain.porting.PortPhase
 import java.io.File
 import java.util.concurrent.Executors
 import javax.inject.Inject
@@ -51,10 +57,28 @@ class LibraryState @Inject constructor(private val port: PortState,
                    private val operations: LibraryOperationCoordinator,
                    private val profiles: ProfileReader,
                    private val snapshot: LibrarySnapshot,
-                   private val gameApps: com.nx.android.data.GameAppLauncher) {
+                   private val gameApps: com.nx.android.data.GameAppLauncher,
+                   private val boardScanner: com.nx.android.data.library.LibraryBoardScanner,
+                   private val buildSessions: BuildSessionRepository) {
 
     /** 库里的卡：一个游戏一张 */
     var games by mutableStateOf(listOf<GameEntry>()); private set
+
+    /**
+     * 卡片墙（library-emulator-ui）：设备联合推导的五态卡列表，随库扫描一起发布。
+     * 单一事实源在设备（Games 目录扫描 × PackageManager × 构建会话），本地台账只补元数据。
+     */
+    var cards by mutableStateOf(listOf<LibraryCard>()); private set
+
+    /** 卡片墙选中的那张卡（heroIndex 索引的是 cards，不是 games） */
+    val selectedCard: LibraryCard? get() = cards.getOrNull(heroIndex)
+
+    /** 卡片图标（IO 线程上调）：已装走 PackageManager，未装从产物 game.apk / icon.jpg 解 */
+    fun cardIcon(card: LibraryCard, maxSize: Int): android.graphics.Bitmap? =
+        boardScanner.iconFor(card, maxSize)
+
+    /** 扫描线程上的中间结果：scan 与 publish 在同一执行器上先后跑（LatestScanCoordinator） */
+    private var pendingCards = listOf<LibraryCard>()
 
     /**
      * 已就位卡的游戏 app 安装态（titleId → 安装态）：随库扫描一起刷新（后台线程查 PackageManager），
@@ -83,6 +107,12 @@ class LibraryState @Inject constructor(private val port: PortState,
                 // the snapshot the assistant and the phone's tools read: the whole list, not ten of them
                 runCatching { snapshot.write(result) { statusOf(it) } }
                     .onFailure { AppLog.line("Library snapshot failed: ${it.message}") }
+                // 卡片墙（library-emulator-ui）：设备联合推导——Games 目录扫描 × PackageManager
+                // 包列表 × 构建会话（同一后台线程：binder 调用与文件扫描都不进主线程）
+                pendingCards = runCatching {
+                    LibraryBoard.derive(result, boardScanner.scanPlaced(), boardScanner.scanInstalled(), buildFacts())
+                }.onFailure { AppLog.line("Library board derive failed: ${it.message}") }
+                    .getOrDefault(emptyList())
             }
         },
         publish = { result ->
@@ -90,6 +120,7 @@ class LibraryState @Inject constructor(private val port: PortState,
             // 游戏 app 安装态跟卡一起发布（同一后台线程：PackageManager 查询不进主线程）；
             // 装机 / 卸装后回到库页会 rescan（MainActivity.onResume），状态跟着新
             gameAppInstalls = gameApps.installsFor(result)
+            cards = pendingCards
         },
         setScanning = { scanning = it },
         onFailure = { AppLog.line("Library scan failed: ${it.message}") },
@@ -134,6 +165,41 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 这个游戏的状态 */
     fun statusOf(e: GameEntry): GameStatus =
         LibraryLogic.statusOf(e, port.running, port.gameFile, port.startedAt)
+
+    // ---- 卡片墙的构建会话事实（library-emulator-ui） ------------------------------------------------------------
+
+    /**
+     * 构建会话事实：在跑的那局 + 历史里能认出 titleId 的局。失败原因取日志尾部最近的 [RED] 行
+     *（卡片上的一句话；完整日志在构建页）。会话是内存态，作显示增强不作事实源。
+     */
+    private fun buildFacts(): List<BuildFact> {
+        val out = ArrayList<BuildFact>()
+        if (port.running) {
+            titleIdOfGameFile(port.gameFile)?.let { tid ->
+                out += BuildFact(tid, port.gameFile, port.buildId, PortPhase.RUNNING, port.startedAt)
+            }
+        }
+        for (rec in port.history) {
+            val tid = titleIdOfGameFile(rec.game) ?: continue
+            out += BuildFact(tid, rec.game, rec.id, rec.phase, rec.startedAt,
+                reason = if (rec.phase == PortPhase.FAILED) failureReason(rec.id) else "")
+        }
+        return out
+    }
+
+    /** 源文件路径 → titleId：先按库卡的记忆（sourcePath），认不出再从文件名里的 [titleId] 解 */
+    private fun titleIdOfGameFile(game: String): String? {
+        if (game.isEmpty()) return null
+        return entryOf(File(game))?.titleId ?: GameIdentity.titleIdIn(File(game).name)
+    }
+
+    /** 失败原因：日志尾部最近的 [RED] 行（没有就是最后的结束行） */
+    private fun failureReason(sessionId: String): String {
+        if (sessionId.isEmpty()) return ""
+        val tail = runCatching { buildSessions.tail(sessionId, 8) }.getOrDefault(emptyList())
+        return tail.lastOrNull { it.startsWith("[RED]") }?.removePrefix("[RED]")?.trim()
+            ?: tail.lastOrNull { it.isNotBlank() }.orEmpty()
+    }
 
     /** 构建页拿的是源文件：按它找到这张卡（找不到就当没构建过） */
     fun statusOf(f: File): GameStatus = entryOf(f)?.let { statusOf(it) } ?: GameStatus.NOT_PORTED
