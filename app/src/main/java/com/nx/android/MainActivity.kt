@@ -221,6 +221,9 @@ class MainActivity : ComponentActivity() {
             } else toast(locale.str(R.string.shortcut_unsupported))
         },
         onToast = { toast(it) },
+        // 装已就位产物的 game.apk：FileProvider 把私有 release 里的 APK 递给系统安装器
+        // （file_paths.xml 的 files-path 覆盖 build/out/android-releases/）；覆盖装不动游戏 app 的数据
+        onInstallApk = { apk -> installApk(apk) },
         version = { versionName() },
         keys = { prefs.keys },
         // 固件：整机级的一份，导入 zip 解到 App 的私有目录（可选项）
@@ -272,6 +275,23 @@ class MainActivity : ComponentActivity() {
             "${File(it.game).name} · ${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(it.startedAt))}"
         } ?: locale.str(R.string.common_log) },
     )
+
+    /**
+     * 装已就位产物的 game.apk：经 FileProvider（${applicationId}.fileprovider）把私有 release 里的
+     * APK 递给系统安装器。安装器自己的界面说结果（签名不符 / 空间不足都在它那儿）；起不来安装器
+     * （没有安装器、APK 不在）在这里说人话，不静默。
+     */
+    private fun installApk(apk: File) {
+        if (!apk.isFile) { toast(locale.str(R.string.install_apk_missing, apk.absolutePath)); return }
+        try {
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            startActivity(Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: Exception) {
+            toast(locale.str(R.string.install_apk_failed, e.message ?: e.javaClass.simpleName))
+        }
+    }
 
     /**
      * 导入固件包：解压到 App 的私有目录（后台线程，340 MB 的包要十几秒）。

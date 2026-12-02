@@ -112,6 +112,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         },
         onBuild = { e -> build(e) },
         onRun = { e -> e.pack?.let { actions.onRun(it.pack, e.label) } },
+        onInstall = { e -> e.placed?.let { actions.onInstallApk(File(it.apkPath)) } },
         onViewBuild = { e ->
             // 正在构建：去构建页看进度（第一次构建还没有源文件的记忆，就带着正在跑的那个）
             val target = e.source ?: port.gameFile.takeIf { port.running }?.let { File(it) }
@@ -134,7 +135,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
     fun statusOf(e: GameEntry): GameStatus = lib.statusOf(e)
 
     /**
-     * 主动作：把选中的游戏跑起来 / 去构建 / 看构建的进度。
+     * 主动作：把选中的游戏跑起来 / 去构建 / 看构建的进度 / 装已就位的 APK。
      *
      * 与左下角那个主按钮同一条路（`mainActionOf`）。占用不在这里拦：点了会被门拒绝并说明。
      * port-nx2a-app-shell（design D3）：RUN 拉起的是内嵌 player，入口已随主按钮一起隐藏；
@@ -145,6 +146,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         when (mainActionOf(statusOf(entry))) {
             MainAction.VIEW_BUILD -> libraryActions.onViewBuild(entry)
             MainAction.RUN -> Unit   // 内嵌 player 已砍（port-nx2a-app-shell）：待 S2Arm 游戏 app 接入后恢复
+            MainAction.INSTALL -> libraryActions.onInstall(entry)
             MainAction.BUILD -> libraryActions.onBuild(entry)
         }
     }
@@ -192,11 +194,12 @@ fun LibraryRoute(viewModel: LibraryViewModel, port: PortState,
         navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible)
 }
 
-/** 页面上的动作：选一个游戏、构建、运行、看正在跑的构建、开配置 */
+/** 页面上的动作：选一个游戏、构建、运行、装已就位的 APK、看正在跑的构建、开配置 */
 internal data class LibraryActions(
     val onSelect: (Int) -> Unit,
     val onBuild: (GameEntry) -> Unit,
     val onRun: (GameEntry) -> Unit,
+    val onInstall: (GameEntry) -> Unit,
     val onViewBuild: (GameEntry) -> Unit,
     val onConfigure: (GameEntry) -> Unit,
 )
@@ -266,6 +269,7 @@ internal fun LibraryContent(
                 portProgress = portProgress,
                 onBuild = { actions.onBuild(entry) },
                 onRun = { actions.onRun(entry) },
+                onInstall = { actions.onInstall(entry) },
                 onViewBuild = { actions.onViewBuild(entry) },
                 onConfigure = { actions.onConfigure(entry) },
             )

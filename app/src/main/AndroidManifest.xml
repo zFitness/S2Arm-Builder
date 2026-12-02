@@ -24,6 +24,9 @@
          another. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 装已就位产物的 game.apk：把私有 release 里的 APK 递给系统安装器（安卓 8+ 要这条声明，
+         玩家在系统弹窗里确认才装）。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:name=".NxApp"

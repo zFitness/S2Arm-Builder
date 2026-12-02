@@ -53,6 +53,7 @@ enum class BuildsNotice {
 class BuildsViewModel @Inject constructor(
     val library: LibraryState,
     val port: PortState,
+    val placement: com.nx.android.appstate.PlacementState,
     private val sessions: BuildSessionRepository,
     inspector: GameInspector,
     private val prefs: PrefsStore,

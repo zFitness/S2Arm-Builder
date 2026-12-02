@@ -68,6 +68,7 @@ internal fun previewActions() = LibraryActions(
     onSelect = {},
     onBuild = {},
     onRun = {},
+    onInstall = {},
     onViewBuild = {},
     onConfigure = {},
 )

@@ -20,6 +20,7 @@ internal fun statusColor(s: GameStatus) = when (s) {
     GameStatus.NOT_PORTED -> NxPalette.Unbuilt
     GameStatus.PORTING -> NxPalette.Building
     GameStatus.DONE -> NxPalette.Ready
+    GameStatus.PLACED -> NxPalette.Ready
 }
 
 @Composable
@@ -27,6 +28,7 @@ internal fun statusLabel(s: GameStatus): String = when (s) {
     GameStatus.NOT_PORTED -> stringResource(R.string.common_not_ported)
     GameStatus.PORTING -> stringResource(R.string.common_porting)
     GameStatus.DONE -> stringResource(R.string.common_done)
+    GameStatus.PLACED -> stringResource(R.string.lib_placed_status)
 }
 
 /**

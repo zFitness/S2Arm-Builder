@@ -167,6 +167,8 @@ data class AppActions(
     // 桌面快捷方式：管理下拉里的「发送到桌面」（只对已完成的游戏出现）
     val onSendToDesktop: (GameEntry) -> Unit = { },
     val onToast: (String) -> Unit,
+    // 装已就位产物的 game.apk（FileProvider → 系统安装器；覆盖装保留游戏 app 数据）
+    val onInstallApk: (File) -> Unit = {},
     val version: () -> String,
     val keys: () -> String,
     val onShareBuildLog: (String) -> Unit,

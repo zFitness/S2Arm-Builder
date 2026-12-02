@@ -72,6 +72,7 @@ class LibrarySnapshot @Inject constructor(private val paths: AppPaths) {
             GameStatus.NOT_PORTED -> "not_ported"
             GameStatus.PORTING -> "porting"
             GameStatus.DONE -> "ported"
+            GameStatus.PLACED -> "placed"
         }
     }
 }

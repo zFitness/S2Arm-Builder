@@ -27,4 +27,9 @@ class MainActionTest {
     fun `a game that was never ported is built`() {
         assertEquals(MainAction.BUILD, mainActionOf(GameStatus.NOT_PORTED))
     }
+
+    @Test
+    fun `a placed game is installed`() {
+        assertEquals(MainAction.INSTALL, mainActionOf(GameStatus.PLACED))
+    }
 }

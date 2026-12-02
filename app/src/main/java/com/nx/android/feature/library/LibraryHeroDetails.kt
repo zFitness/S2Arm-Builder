@@ -48,6 +48,7 @@ internal fun HeroDetails(
     portProgress: Float,
     onBuild: () -> Unit,
     onRun: () -> Unit,
+    onInstall: () -> Unit = {},
     onViewBuild: () -> Unit,
     onConfigure: () -> Unit,
 ) {
@@ -74,10 +75,25 @@ internal fun HeroDetails(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // 已就位（R4）：就位路径 + 游戏 app「原地使用游戏」的指引（spec：库页登记态）
+        if (status == GameStatus.PLACED && entry.placed != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                stringResource(R.string.lib_placed_path, entry.placed.path),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                stringResource(R.string.lib_placed_guide),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             // 主按钮：未移植 ▶ 构建（携带游戏与配置跳到构建页），移植中变「查看构建」，
-            // 有包 ▶ 运行（App 内直接进游戏；运行库过期时游戏页的 Loading 自己补齐）
+            // 有包 ▶ 运行（App 内直接进游戏；运行库过期时游戏页的 Loading 自己补齐），
+            // 已就位 ▶ 安装 APK（FileProvider 装私有 release 里的 game.apk，覆盖装保留游戏 app 数据）
             // port-nx2a-app-shell（design D3）：▶ 运行拉起的是内嵌 player，按钮隐藏不删，
             // 待 S2Arm 游戏 app 接入后恢复
             if (action != MainAction.RUN) {
@@ -89,6 +105,7 @@ internal fun HeroDetails(
                             when (action) {
                                 MainAction.VIEW_BUILD -> onViewBuild()
                                 MainAction.RUN -> onRun()
+                                MainAction.INSTALL -> onInstall()
                                 MainAction.BUILD -> onBuild()
                             }
                         }

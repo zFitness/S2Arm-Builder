@@ -24,7 +24,8 @@ object LibraryLogic {
      * 这个游戏现在是什么状态：
      * - 正在构建 → 黄；
      * - 包在 → 绿，能玩（运行库过期/缺失由游戏页的 Loading 补齐）；
-     * - 没有包 → 灰，还没移植（或者上次没构建出来）。
+     * - 产物已就位（/sdcard/S2Arm/Games/<titleId>/）→ 绿，待装机 / 原地使用；
+     * - 都没有 → 灰，还没移植（或者上次没构建出来）。
      *
      * 源文件在不在与构建历史都不参与状态判定。
      */
@@ -33,6 +34,8 @@ object LibraryLogic {
         // 包在就能玩：运行库过期或缺失的，游戏页的 Loading 第一次运行时自己补齐
         // （导入的包还要有它自己的 RomFS/：那是玩家自己文件夹里的游戏文件）
         entry.pack != null && (!entry.isImported || entry.romfsInside) -> GameStatus.DONE
+        // 产物已就位：三件套在共享存储上，等装机 / 等游戏 app 原地登记
+        entry.placed != null -> GameStatus.PLACED
         else -> GameStatus.NOT_PORTED
     }
 
@@ -52,15 +55,23 @@ object LibraryLogic {
      * 一个 title ID 一张卡：有包有工作区都归它。源文件只是附件（[sources] 记着它上次是从哪个文件
      * 构建的），它不在了也不影响这张卡。
      *
+     * 已就位的产物（[placed]，/sdcard/S2Arm/Games/<titleId>/）是第四种来源：S2Arm 构建不出
+     * 上游数据包，卡从就位记录来；同一 title ID 已有包卡时，就位信息并到那张卡上（状态仍是
+     * 包卡的 DONE——包在就能玩，就位不抢）。
+     *
      * 导入的包按它自己的路径单列：同一个游戏可以在库里有一份 App 自己做的和一份导入的，
      * 两份不互相取代。
      */
     fun merge(packs: Map<String, Ported>, work: Map<String, File>, sources: Map<String, String>,
-              imported: List<GameEntry> = emptyList()): List<GameEntry> {
+              imported: List<GameEntry> = emptyList(),
+              placed: Map<String, PlacedGame> = emptyMap()): List<GameEntry> {
         val entries = LinkedHashMap<String, GameEntry>()
-        for ((tid, pack) in packs) entries[tid] = GameEntry(tid, pack, work[tid], sources[tid])
+        for ((tid, pack) in packs) entries[tid] = GameEntry(tid, pack, work[tid], sources[tid], placed = placed[tid])
         for ((tid, w) in work) {
-            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, w, sources[tid])
+            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, w, sources[tid], placed = placed[tid])
+        }
+        for ((tid, p) in placed) {
+            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, null, p.source.ifEmpty { sources[tid] }, placed = p)
         }
         val all = entries.values + imported
         return all.sortedBy { it.label.lowercase() }

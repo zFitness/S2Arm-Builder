@@ -173,6 +173,29 @@ class LibraryLogicTest {
         assertTrue(LibraryLogic.merge(mapOf(), mapOf(), mapOf()).isEmpty())
     }
 
+    /** 已就位的产物（R4）：没有包也有卡，状态是「已出包，待装机 / 原地使用」 */
+    @Test
+    fun `a placed game has a card and the placed status`() {
+        val placed = PlacedGame("0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000",
+            "Hades II", "/private/release/game.apk", "/private/release")
+        val cards = LibraryLogic.merge(mapOf(), mapOf(), mapOf(), placed = mapOf(placed.titleId to placed))
+        assertEquals(1, cards.size)
+        assertEquals(placed, cards[0].placed)
+        assertEquals(GameStatus.PLACED,
+            LibraryLogic.statusOf(cards[0], portRunning = false, portGameFile = "", workStartedAt = 0L))
+    }
+
+    /** 就位卡正在重建：状态是「构建中」，不是「已就位」 */
+    @Test
+    fun `a placed game being rebuilt is porting`() {
+        val placed = PlacedGame("0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000",
+            "Hades II", "/private/release/game.apk", "/private/release",
+            source = "/sdcard/Games/Hades II [0100000000010000].nsp")
+        val card = GameEntry(placed.titleId, null, null, placed.source, placed = placed)
+        assertEquals(GameStatus.PORTING,
+            LibraryLogic.statusOf(card, portRunning = true, portGameFile = placed.source, workStartedAt = 0L))
+    }
+
     @Test
     fun `a runnable card pack wins over an incomplete internal candidate`() {
         val card = packWith("Card", runnable = true)

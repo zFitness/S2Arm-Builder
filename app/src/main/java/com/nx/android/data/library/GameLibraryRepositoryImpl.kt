@@ -32,6 +32,7 @@ import org.json.JSONObject
 class GameLibraryRepositoryImpl @Inject constructor(
     private val prefs: PrefsStore,
     private val paths: AppPaths,
+    private val placedGames: com.nx.android.data.PlacedGamesStore,
     @ApplicationContext private val context: Context,
 ) : GameLibraryRepository {
     private var packPaths = HashMap<String, String>()
@@ -61,7 +62,9 @@ class GameLibraryRepositoryImpl @Inject constructor(
             byTitleInternal[titleId] = chosen.second
         }
         val work = LibraryFileScanner.workIndex(paths.work)
-        val result = LibraryLogic.merge(byTitle, work, sources, importedEntries())
+        // 已就位的产物（R4）：/sdcard/S2Arm/Games/<titleId>/ 的台账是库卡的第四种来源——
+        // S2Arm 构建不出上游数据包，卡从就位记录来（store 读时自愈：目录不在了就清掉）
+        val result = LibraryLogic.merge(byTitle, work, sources, importedEntries(), placedGames.all())
         byTitle.forEach { (titleId, pack) -> packPaths[titleId] = pack.pack.absolutePath }
         savePackPaths()
         Log.i("nx2a", "library scan: ${System.currentTimeMillis() - started} ms, " +

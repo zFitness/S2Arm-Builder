@@ -275,6 +275,11 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
         if (record.legacy) Text(stringResource(R.string.builds_log_legacy), style = MaterialTheme.typography.bodySmall)
         else if (!record.logAvailable) Text(stringResource(R.string.builds_log_unavailable), style = MaterialTheme.typography.bodySmall,
             color = NxPalette.Danger)
+        // 产物（R4）：完成卡给「安装 APK」（FileProvider 装私有 release 的 game.apk）与就位状态
+        // （/sdcard/S2Arm/Games/<titleId>/，游戏 app 原地使用的入口）；上游数据包语义的安装不再出现
+        if (record.phase == PortPhase.DONE && record.out.isNotEmpty()) {
+            PlacementSection(lib, record, viewModel, actions)
+        }
         LogTail(lines)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onLog(record.id) }) { Text(stringResource(R.string.builds_log_view)) }
@@ -294,6 +299,58 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
         }
     }
     if (confirmCancel) CancelConfirmDialog(onCancel = actions.onCancelPort, onDismiss = { confirmCancel = false })
+}
+
+/**
+ * 完成卡的产物区（R4）：安装按钮 + 就位状态。
+ *
+ * 装的是私有 release 里的 game.apk（FileProvider，覆盖装保留游戏 app 数据）；就位状态机照
+ * PlacementState 画：查状态 / 未就位（给按钮）/ 就位中（字节进度）/ 已就位（路径 + 游戏 app
+ * 「原地使用游戏」指引）/ 失败（人话 + 重试）。
+ */
+@Composable
+private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewModel: BuildsViewModel,
+                             actions: AppActions) {
+    val releaseDir = File(record.out).parentFile ?: return
+    val state = viewModel.placement.stateFor(releaseDir)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            QuietButton(stringResource(R.string.lib_install_apk), onClick = { actions.onInstallApk(File(record.out)) })
+            when (state) {
+                is com.nx.android.appstate.PlacementState.Ui.None ->
+                    QuietButton(stringResource(R.string.placement_place), onClick = {
+                        viewModel.placement.placeAsync(releaseDir, record.game)
+                    })
+                is com.nx.android.appstate.PlacementState.Ui.Placed ->
+                    // 已就位也给「重新就位」：Games 目录受损 / 被删后的修复路（同一份内容幂等跳过拷贝）
+                    QuietButton(stringResource(R.string.placement_retry), onClick = {
+                        viewModel.placement.placeAsync(releaseDir, record.game)
+                    })
+                is com.nx.android.appstate.PlacementState.Ui.Failed ->
+                    QuietButton(stringResource(R.string.placement_retry), onClick = {
+                        viewModel.placement.placeAsync(releaseDir, record.game)
+                    })
+                else -> Unit
+            }
+        }
+        when (state) {
+            is com.nx.android.appstate.PlacementState.Ui.Checking ->
+                Hint(stringResource(R.string.placement_checking))
+            is com.nx.android.appstate.PlacementState.Ui.Placing -> {
+                val pct = if (state.total > 0) state.done.toFloat() / state.total else 0f
+                LinearProgressIndicator(progress = { pct }, modifier = Modifier.fillMaxWidth().height(6.dp))
+                Hint(stringResource(R.string.placement_placing, state.done / 1_000_000, state.total / 1_000_000))
+            }
+            is com.nx.android.appstate.PlacementState.Ui.Placed -> {
+                Hint(stringResource(R.string.placement_placed, state.game.path))
+                Hint(stringResource(R.string.placement_guide))
+            }
+            is com.nx.android.appstate.PlacementState.Ui.Failed ->
+                Text(stringResource(R.string.placement_failed, state.reason),
+                    style = MaterialTheme.typography.bodySmall, color = NxPalette.Danger)
+            else -> Unit
+        }
+    }
 }
 
 /**
@@ -755,6 +812,7 @@ private fun statusColor(s: GameStatus) = when (s) {
     GameStatus.NOT_PORTED -> NxPalette.Unbuilt
     GameStatus.PORTING -> NxPalette.Building
     GameStatus.DONE -> NxPalette.Ready
+    GameStatus.PLACED -> NxPalette.Ready
 }
 
 @Composable
@@ -762,6 +820,7 @@ private fun statusLabel(s: GameStatus): String = when (s) {
     GameStatus.NOT_PORTED -> stringResource(R.string.common_not_ported)
     GameStatus.PORTING -> stringResource(R.string.common_porting)
     GameStatus.DONE -> stringResource(R.string.common_done)
+    GameStatus.PLACED -> stringResource(R.string.lib_placed_status)
 }
 
 @Composable

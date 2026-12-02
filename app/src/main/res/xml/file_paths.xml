@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The paths the save packages are shared from: the download folder's nx2android/ (where the panel writes
      them) and the app's own external files folder (the fallback when the download folder cannot be written).
-     The log bundles (the zips) are shared out of the cache. -->
+     The log bundles (the zips) are shared out of the cache. The built game APKs are installed from the
+     private build output (R3 起 release 在 app 私有 ext4：files/build/out/android-releases/<uuid>/game.apk). -->
 <paths>
     <cache-path name="build-logs" path="shared-build-logs/" />
     <cache-path name="log-bundles" path="shared-logs/" />
     <external-path name="downloads" path="Download/nx2android/" />
     <external-files-path name="external-files" path="nx2android/" />
+    <files-path name="build-releases" path="build/out/android-releases/" />
 </paths>

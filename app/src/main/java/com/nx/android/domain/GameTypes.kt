@@ -11,6 +11,8 @@ enum class GameStatus {
     NOT_PORTED,
     PORTING,
     DONE,
+    /** 已出包并就位到 /sdcard/S2Arm/Games/<titleId>/：待装机 / 到游戏 app 原地使用（R4 的登记态） */
+    PLACED,
 }
 
 /**
@@ -27,6 +29,7 @@ data class GameEntry(
     val work: File?,            // 构建工作区
     val sourcePath: String?,    // 上次构建用的源文件路径（文件可能已经不在了）
     val imported: PortablePack.Imported? = null,   // 导入的包：路径就是它的身份
+    val placed: PlacedGame? = null,   // 已就位的产物（/sdcard/S2Arm/Games/<titleId>/，R4）
 ) {
     /** 上次构建用的那个源文件：还在吗 */
     val source: File? get() = sourcePath?.let { File(it) }?.takeIf { it.isFile }
@@ -44,9 +47,10 @@ data class GameEntry(
     /** 卡片的稳定标识：导入的卡按自己的路径认，本地的卡按 title ID 认 */
     val key: String get() = imported?.path ?: titleId
 
-    /** 卡上的名字：包清单里的游戏名；导入的卡用登记时记下的名字；没有包就用记住的源路径中的文件名 */
+    /** 卡上的名字：包清单里的游戏名；导入的卡用登记时记下的名字；就位卡用就位时记的名字；没有包就用记住的源路径中的文件名 */
     val label: String get() = pack?.name?.trim()?.takeIf { it.isNotEmpty() }
         ?: imported?.name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: placed?.name?.trim()?.takeIf { it.isNotEmpty() }
         ?: sourcePath?.let { GameIdentity.displayName(File(it)) }
         ?: titleId
 
