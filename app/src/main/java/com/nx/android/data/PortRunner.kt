@@ -1,25 +1,37 @@
 package com.nx.android.data
 
-import com.nx.android.BuildConfig
 import com.nx.android.R
+import com.nx.android.core.storage.AppPaths
 import com.nx.android.domain.GameSource
+import com.nx.android.domain.PortEvents
 import com.nx.android.domain.environment.EnvironmentSetup
 import com.nx.android.domain.environment.GuestProcessLauncher
 import java.io.File
+import java.io.RandomAccessFile
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Runs the porter and the doctor: the process handling that used to live in the activity, unchanged in its
- * behavior (one stream for stdout and stderr, the porter's events by line, cancel stops the porter and the
+ * Runs the build and the doctor: the process handling that used to live in the activity, unchanged in its
+ * behavior (one stream for stdout and stderr, the build's events by line, cancel stops the build and the
  * tools it started). Every run is one thread; the output goes to [onLine] from that thread.
+ *
+ * The build is the S2Arm one-click packaging (swap-port-runner-to-oneclick): `bash <tool>/s2a/pack/oneclick/
+ * oneclick.sh <游戏源> --target android …`, started through the guest launcher (the loader + the guest
+ * environment are the environment layer's own). The packaging's human output flows into the log as it is;
+ * its machine-readable events (`--events`, the same JSON-per-line form the porter's `--progress json`
+ * spoke) are tailed from their file into the same parser, so the stage, the progress and the result move
+ * the port's state exactly as the porter's did.
  */
 class PortRunner(
     private val environmentSetup: EnvironmentSetup,
     private val guestLauncher: GuestProcessLauncher,
     private val str: (Int, Array<out Any?>) -> String,
     private val statusFile: File? = null,
+    private val paths: AppPaths? = null,
     private val onLine: (String) -> Unit,
 ) {
 
@@ -36,11 +48,34 @@ class PortRunner(
         buildCore: String = "",
         onEnd: () -> Unit,
     ): Thread {
-        val args = portArgs(gameFile, keys, touch, fps60, experimental, aliasHeadroom,
-            sharedFont, firmware, mtReplay, lowMem, buildCore)
         // A file in a netdisk's folder is not there yet in its middle: the port would read it as a broken dump
         GameSource.cloudFolder(gameFile)?.let { onLine(s(R.string.runner_cloud_folder, it)) }
-        return start(args, { onEnd() }, if (packDir.isNullOrBlank()) emptyMap() else mapOf("NX2A_PACK_DIR" to packDir))
+        val p = paths ?: return Thread {
+            onLine("[RED] the one-click packaging needs the app's paths; this runner was built without them")
+            onEnd()
+        }.apply { start() }
+        val source = File(gameFile)
+        val events = File(p.build, "oneclick.events.jsonl")
+        // The upstream options (touch / fps60 / the address space / the build core…) have no counterpart on
+        // the one-click command line; they still key the resume below. packDir (the upstream fix-pack
+        // concept) is ignored: NX2A_PACK_DIR is never handed out (build packs are hidden, R1).
+        val args = oneclickArgs(
+            bash = p.bash.absolutePath,
+            oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
+            source = oneclickSource(gameFile, source.isDirectory, p.buildSrc.absolutePath),
+            keys = keys,
+            fonts = p.fonts.absolutePath,
+            out = p.buildOut.absolutePath,
+            events = events.absolutePath,
+        )
+        val key = inputKey(
+            game = gameFile, gameSize = source.length(), gameMtime = source.lastModified(),
+            keys = keys, keysSize = File(keys).length(), keysMtime = File(keys).lastModified(),
+            touch = touch, fps60 = fps60, experimental = experimental, aliasHeadroom = aliasHeadroom,
+            sharedFont = sharedFont, firmware = firmware, mtReplay = mtReplay, lowMem = lowMem,
+            buildCore = buildCore,
+        )
+        return start(args, { onEnd() }, events = events, prepare = { prepareInput(p, source, key, events) })
     }
 
     companion object {
@@ -96,39 +131,77 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
 """
 
         /**
-         * The porter's command line for a port: pure, so the test can check it on the JVM.
+         * The one-click packaging's command line: pure, so the test can check it on the JVM.
          *
-         * There is no output folder on the command line: the data pack goes into the app's own folder
-         * (the porter's app mode puts it there, whatever the caller says).
-         *
-         * The extra address space (the alias region): Auto passes nothing, the porter decides by itself
-         * (the version the profile was tested with gets none, another one 8 GB).
-         *
-         * The player's own overrides: the system font (a .ttf; empty = the app's own, which has the CJK
-         * glyphs), the firmware dump's system content folder (empty = none) and the multithread replay.
+         * `bash <oneclick.sh> <游戏源> --target android --keys … --fonts … --out … --events …`（旧
+         * BuildRunner 的口径）：游戏源是装着本体 / 更新 / DLC 的文件夹，keys 是 App 自己留存的那份，
+         * 输出根在共享存储上（产物落在 android-releases/<uuid>/），事件文件由 runner 尾随读回。
+         * 内存预算不在命令行上：S2A_MEM_TOTAL_GB / S2A_MEM_AVAIL_MB 由 guest 启动器的环境注入
+         * （guestEnv 的既有口径）。
          */
-        fun portArgs(gameFile: String, keys: String, touch: Boolean, fps60: Boolean,
-                     experimental: Boolean, aliasHeadroom: Int,
-                     sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
-                     lowMem: Boolean = false, buildCore: String = ""): List<String> {
-            val args = mutableListOf("-m", "porter.phone_cli", "port", gameFile, "-k", keys, "--progress", "json", "--app")
-            if (touch) args += "--touch"
-            if (fps60) args += "--fps60"
-            if (experimental) args += "--experimental"
-            if (aliasHeadroom >= 0) args += listOf("--alias-headroom", aliasHeadroom.toString())
-            // 构建核心：用哪份配置编宿主（"" = main，porter 的默认，不用传）
-            if (buildCore.isNotBlank()) args += listOf("--config", buildCore.trim())
-            if (sharedFont.isNotBlank()) args += listOf("--shared-font", sharedFont.trim())
-            if (firmware.isNotBlank()) args += listOf("--firmware", firmware.trim())
-            if (mtReplay) args += "--mt-replay"
-            // The game's language is the device's, but it is the runtime that picks it: the pack lists the
-            // languages the game has (DM_LANG_SUPPORTED) and the front chooses one at launch from the locale.
-            args += listOf("--language", "system")
-            // A phone with little memory free: the shader translation runs with at most two workers (the number follows
-            // the free memory anyway; this caps it). Slower, but the build survives.
-            if (lowMem) args += "--low-mem"
-            return args
+        fun oneclickArgs(bash: String, oneclick: String, source: String, keys: String, fonts: String,
+                         out: String, events: String): List<String> =
+            listOf(bash, oneclick, source, "--target", "android",
+                "--keys", keys, "--fonts", fonts, "--out", out, "--events", events)
+
+        /**
+         * The source folder the packaging gets: it wants a folder of source packages (the base game and
+         * its updates / DLC together), so a picked game FILE goes as the app's staging folder — the file
+         * itself is linked into it (no copy; the guest reads the card through the link) — and a picked
+         * folder goes as it is.
+         */
+        fun oneclickSource(gameFile: String, isDirectory: Boolean, buildSrc: String): String =
+            if (isDirectory) gameFile else buildSrc
+
+        /**
+         * The input's identity for the keyed resume: the same game (path + size + mtime), the same keys
+         * and the same options mean the workspace stays and the pipeline's own caches (the unpack key, the
+         * per-stage stamps) resume the build where it stopped; anything changed is a new key — the
+         * workspace is wiped and the build starts from scratch.
+         */
+        fun inputKey(game: String, gameSize: Long, gameMtime: Long,
+                     keys: String, keysSize: Long, keysMtime: Long,
+                     touch: Boolean, fps60: Boolean, experimental: Boolean, aliasHeadroom: Int,
+                     sharedFont: String, firmware: String, mtReplay: Boolean, lowMem: Boolean,
+                     buildCore: String): String =
+            "game=$game:$gameSize:$gameMtime|keys=$keys:$keysSize:$keysMtime" +
+                "|opt=$touch,$fps60,$experimental,$aliasHeadroom,$sharedFont,$firmware,$mtReplay,$lowMem,$buildCore"
+    }
+
+    /**
+     * The workspace ready for the one-click packaging: the game file linked into the staging folder (the
+     * guest reads the card through the link, nothing is copied), and — when the input key is not the last
+     * build's — the workspace wiped so the new input starts from scratch. Finished releases
+     * (android-releases/) are never wiped: the packaging hard-links their read-only files into the next
+     * release, and registering them is the library's own step. The key is written last: a build cut short
+     * before the packaging started is wiped again, not resumed on a half-staged input.
+     */
+    private fun prepareInput(p: AppPaths, source: File, key: String, events: File) {
+        val keyFile = File(p.build, "input.key")
+        val same = keyFile.isFile && keyFile.readText().trim() == key
+        if (same) {
+            onLine(s(R.string.runner_resume))
+        } else {
+            onLine(s(R.string.runner_fresh_workspace))
+            p.buildOut.listFiles()?.forEach { if (it.name != "android-releases") deleteTree(it) }
+            p.buildSrc.listFiles()?.forEach { deleteTree(it) }
         }
+        p.buildSrc.mkdirs(); p.buildOut.mkdirs()
+        if (!source.isDirectory) {
+            val link = File(p.buildSrc, source.name)
+            val target = source.toPath()
+            if (runCatching { Files.readSymbolicLink(link.toPath()) }.getOrNull() != target) {
+                link.delete()   // File.delete removes the link itself, never the target
+                Files.createSymbolicLink(link.toPath(), target)
+            }
+        }
+        events.delete()   // the packaging truncates it at start; a stale one must never pose as this run's
+        keyFile.writeText(key)
+    }
+
+    /** Deletes a workspace entry without ever following a symlink (a source link points at the player's card). */
+    private fun deleteTree(f: File) {
+        if (Files.isSymbolicLink(f.toPath())) f.delete() else f.deleteRecursively()
     }
 
     /**
@@ -177,11 +250,21 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
      * The caller hears about the end exactly once: [onEnd] is called with the exit code (the program's own
      * code; -1 when the run did not get that far - it failed, or it never started). The end is told in the
      * finally, so it is told on every path: a run that failed is told as a failure, not as a success.
+     *
+     * [prepare] runs on this thread before the program starts (the workspace staging: file IO that must not
+     * sit on the caller's thread). [events] is the one-click packaging's event file: it is tailed into
+     * [onLine] while the program runs and drained once more before the end is told, so the result event is
+     * always in before the state settles.
      */
-    private fun start(args: List<String>, onEnd: (Int) -> Unit, extra: Map<String, String> = emptyMap()): Thread {
+    private fun start(args: List<String>, onEnd: (Int) -> Unit, extra: Map<String, String> = emptyMap(),
+                      events: File? = null, prepare: (() -> Unit)? = null): Thread {
         val t = Thread {
             var code = -1
+            var tailer: Thread? = null
+            val tailStop = AtomicBoolean(false)
             try {
+                if (cancelled) return@Thread
+                prepare?.invoke()
                 if (cancelled) return@Thread
                 val p = guestLauncher.guest(args, extra = extra)
                 proc = p
@@ -189,15 +272,67 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
                     p.destroyForcibly()
                     return@Thread
                 }
-                p.inputStream.bufferedReader().forEachLine { onLine(it) }
+                if (events != null) tailer = tailEvents(events, tailStop, onLine)
+                var lastError = ""
+                p.inputStream.bufferedReader().forEachLine { line ->
+                    if (line.contains("🔴")) lastError = line   // the packaging's die() marker
+                    onLine(line)
+                }
                 code = runCatching { p.waitFor() }.getOrDefault(-1)
-                if (code != 0) onLine(exitLine(code))
+                // The failure is not silent: the packaging's own error line is repeated as the last word,
+                // so the build page's log tail says why it stopped, not only that it stopped.
+                if (code != 0) onLine(if (lastError.isNotEmpty()) "[RED] $lastError" else exitLine(code))
                 statusFile?.let { writeStatus(it, code) }
             } catch (e: Exception) {
                 onLine("[RED] ${e.message}")
             } finally {
+                tailStop.set(true)
+                try { tailer?.join(3000) } catch (e: InterruptedException) { }
                 proc = null
                 onEnd(code)
+            }
+        }
+        t.start()
+        return t
+    }
+
+    /**
+     * The one-click packaging's event file (`--events`): one JSON object per line, the form the porter's
+     * `--progress json` spoke (stage / stage_end / progress / say / result), so the lines feed the parser
+     * the porter's events did. The `say` lines are left out: the packaging's human output already carries
+     * every one of them, and the log would show each line twice.
+     */
+    private fun tailEvents(file: File, stop: AtomicBoolean, onLine: (String) -> Unit): Thread {
+        val t = Thread {
+            var offset = 0L
+            val pending = StringBuilder()
+            while (true) {
+                try {
+                    if (file.isFile) {
+                        val len = file.length()
+                        if (len < offset) { offset = 0; pending.setLength(0) }   // truncated: a fresh run's file
+                        if (len > offset) {
+                            RandomAccessFile(file, "r").use { raf ->
+                                raf.seek(offset)
+                                val bytes = ByteArray((len - offset).toInt())
+                                raf.readFully(bytes)
+                                offset = len
+                                pending.append(String(bytes, Charsets.UTF_8))
+                            }
+                            var nl = pending.indexOf("\n")
+                            while (nl >= 0) {
+                                val line = pending.substring(0, nl).trim()
+                                pending.delete(0, nl + 1)
+                                if (line.isNotEmpty() && PortEvents.parse(line)?.kind != "say") onLine(line)
+                                nl = pending.indexOf("\n")
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // the file is mid-write; the next poll reads it whole
+                }
+                if (stop.get()) break
+                try { Thread.sleep(300) } catch (e: InterruptedException) { break }
             }
         }
         t.start()
@@ -233,13 +368,21 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
         }
     }
 
-    /** Stops the porter and the tools it started (they are the app's own processes, stopped one by one) */
+    /**
+     * Stops the build and the tools it started (they are the app's own processes, stopped one by one).
+     *
+     * The one-click packaging's tree is bash (the script) → the stage's python → the unpacker / the engine's
+     * tools: every one of them lives under the app's own folder (the rootfs, the tool tree), so the folder's
+     * path in a command line is the surest mark of the tree — a script started by name still carries its
+     * arguments' paths. The older per-program marks stay for the runs that have no paths (the doctor).
+     */
     fun cancel() {
         cancelled = true
         try { proc?.destroyForcibly() } catch (e: Exception) {
         }
         proc = null
         val me = android.os.Process.myPid()
+        val home = paths?.files?.absolutePath
         for (d in File("/proc").listFiles() ?: return) {
             if (!d.name.all { it.isDigit() }) continue
             val pid = d.name.toLong()
@@ -247,7 +390,8 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             try {
                 val cmd = File(d, "cmdline").readText()
                 if (cmd.contains("python3.13") || cmd.contains("dotnet") || cmd.contains("ld-linux") ||
-                    cmd.contains("clang") || cmd.contains("nx_extract")
+                    cmd.contains("clang") || cmd.contains("nx_extract") || cmd.contains("nx_unpack") ||
+                    cmd.contains("oneclick") || (home != null && cmd.contains(home))
                 ) {
                     android.os.Process.killProcess(pid.toInt())
                 }

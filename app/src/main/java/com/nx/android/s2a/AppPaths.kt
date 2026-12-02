@@ -19,11 +19,14 @@ class AppPaths(context: Context) {
     val buildSrc = File(build, "src")
     val buildKeys = File(build, "prod.keys")
 
-    /** The build output goes straight to shared storage (the app holds the all-files grant):
-     *  the release is renamed (same filesystem, no copy) into Games/<title id>/ for the game
-     *  app's in-place registration — no private copy, no import. */
+    /**
+     * The build output root (the one-click packaging's --out): app-private ext4, NOT /sdcard — the
+     * pipeline's locks are flock(2) and the shared storage's FUSE does not implement it (ENOSYS;
+     * 真机实测，详见 core/storage/AppPaths.kt 的 buildOut 注释）。产物 android-releases/<uuid>/ 在这里，
+     * Games/ 就位是 R4 的事。
+     */
     val extRoot = File(android.os.Environment.getExternalStorageDirectory(), "S2Arm")
-    val buildOut = File(extRoot, "build")
+    val buildOut = File(build, "out")
     val s2aGames = File(extRoot, "Games")
 
     val loader = File(rootfs, "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1")

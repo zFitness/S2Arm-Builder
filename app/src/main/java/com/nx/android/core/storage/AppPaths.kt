@@ -52,10 +52,19 @@ class AppPaths @Inject constructor(
     /** The one keys file the app keeps: picked once, copied here, remembered for good (data/KeysStore). */
     val buildKeys = File(build, "prod.keys")
 
-    /** The build output goes straight to shared storage (the app holds the all-files grant): the release is
-     *  renamed (same filesystem, no copy) into Games/<title id>/ for the game app's in-place registration. */
+    /**
+     * The build output root (the one-click packaging's --out): app-private, NOT shared storage.
+     * 现象：--out 指到 /sdcard（FUSE）时出包卡在播种的提交锁上直到超时。根因：构建核心的全部互斥
+     * （flock_hold.py / package.py 的出包锁）走 flock(2)，而 /sdcard 的 FUSE 不实现 flock——
+     * ENOSYS(38)，持锁进程崩成退出码 1，被当成「锁被占」死等（真机实测：同一只 flock_hold.py，
+     * /sdcard 上 OSError 38，私有目录秒取）。做法：--out 留在 app 私有 ext4（R0 的实际口径，
+     * files/build/out）；产物 android-releases/<uuid>/ 也在这里，Games/ 就位是 R4 的事。
+     */
+    val buildOut = File(build, "out")
+
+    /** The shared-storage S2Arm root: Games/<title id>/ is where a finished release is registered in place
+     *  (R4 的事；从私有 buildOut 过去是跨挂载点，rename 不成要拷）。 */
     val extRoot = File(android.os.Environment.getExternalStorageDirectory(), "S2Arm")
-    val buildOut = File(extRoot, "build")
     val s2aGames = File(extRoot, "Games")
 
     // the guest programs' entry points (the loader starts them all: Android has no /lib)

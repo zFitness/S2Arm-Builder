@@ -2,110 +2,95 @@ package com.nx.android.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
-/** 移植的命令行：没有输出目录（数据包落在 App 自己的目录里），多出来的「额外地址空间」只在玩家选了数值时才有（Auto 不带这个参数） */
+/**
+ * 一键出包的命令行与续跑的输入键：纯函数，JVM 上核对。
+ * 命令行是 `bash <oneclick.sh> <游戏源> --target android --keys … --fonts … --out … --events …`
+ * （旧 BuildRunner 的口径）；上游 porter 的概念一个都不剩。
+ */
 class PortRunnerTest {
 
-    private fun args(aliasHeadroom: Int, touch: Boolean = false, fps60: Boolean = false,
-                     experimental: Boolean = false,
-                     sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
-                     lowMem: Boolean = false): List<String> =
-        PortRunner.portArgs("/sdcard/game.nsp", "/keys/prod.keys", touch, fps60,
-            experimental, aliasHeadroom, sharedFont, firmware, mtReplay, lowMem)
+    private fun args(source: String = "/data/user/0/com.s2a.builder/files/build/src/game.xci"): List<String> =
+        PortRunner.oneclickArgs(
+            bash = "/data/user/0/com.s2a.builder/files/rootfs/usr/bin/bash",
+            oneclick = "/data/user/0/com.s2a.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
+            source = source,
+            keys = "/data/user/0/com.s2a.builder/files/build/prod.keys",
+            fonts = "/data/user/0/com.s2a.builder/files/s2a-fonts",
+            out = "/storage/emulated/0/S2Arm/build",
+            events = "/data/user/0/com.s2a.builder/files/build/oneclick.events.jsonl",
+        )
 
     @Test
-    fun `Auto passes no address space at all`() {
-        val a = args(-1)
-        assertFalse("no --alias-headroom on Auto", a.contains("--alias-headroom"))
-        assertEquals(listOf("-m", "porter.phone_cli", "port", "/sdcard/game.nsp", "-k", "/keys/prod.keys",
-            "--progress", "json", "--app", "--language", "system"), a)
+    fun `the command is bash and the one-click script with the android target`() {
+        assertEquals(
+            listOf(
+                "/data/user/0/com.s2a.builder/files/rootfs/usr/bin/bash",
+                "/data/user/0/com.s2a.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
+                "/data/user/0/com.s2a.builder/files/build/src/game.xci",
+                "--target", "android",
+                "--keys", "/data/user/0/com.s2a.builder/files/build/prod.keys",
+                "--fonts", "/data/user/0/com.s2a.builder/files/s2a-fonts",
+                "--out", "/storage/emulated/0/S2Arm/build",
+                "--events", "/data/user/0/com.s2a.builder/files/build/oneclick.events.jsonl",
+            ),
+            args(),
+        )
     }
 
     @Test
-    fun `the command line has no output folder`() {
-        val a = args(-1)
-        assertFalse("no -o on the command line", a.contains("-o"))
-        assertFalse("no --out on the command line", a.contains("--out"))
+    fun `no porter concept is left on the command line`() {
+        val a = args()
+        for (gone in listOf("-m", "porter.phone_cli", "port", "--progress", "--app", "--language",
+                            "--touch", "--fps60", "--experimental", "--alias-headroom", "--config",
+                            "--shared-font", "--firmware", "--mt-replay", "--low-mem")) {
+            assertFalse("no $gone", a.contains(gone))
+        }
     }
 
     @Test
-    fun `a manual value goes on the command line`() {
-        val a = args(16)
-        val i = a.indexOf("--alias-headroom")
-        assertTrue("the option is there", i >= 0)
-        assertEquals("16", a[i + 1])
+    fun `a folder source goes on the command line as it is`() {
+        assertEquals("/storage/FB9A-DC19/games/ns/zelda",
+            PortRunner.oneclickSource("/storage/FB9A-DC19/games/ns/zelda", true, "/files/build/src"))
     }
 
     @Test
-    fun `zero is a value of its own, not Auto`() {
-        val a = args(0)
-        val i = a.indexOf("--alias-headroom")
-        assertTrue("the option is there", i >= 0)
-        assertEquals("0", a[i + 1])
+    fun `a picked file goes as the staging folder that links it`() {
+        assertEquals("/files/build/src",
+            PortRunner.oneclickSource("/storage/FB9A-DC19/games/ns/game.xci", false, "/files/build/src"))
+    }
+
+    private fun key(game: String = "/storage/FB9A-DC19/games/ns/game.xci", gameSize: Long = 100,
+                    gameMtime: Long = 1, keys: String = "/files/build/prod.keys", keysSize: Long = 10,
+                    keysMtime: Long = 1, touch: Boolean = false, fps60: Boolean = false,
+                    buildCore: String = ""): String =
+        PortRunner.inputKey(game, gameSize, gameMtime, keys, keysSize, keysMtime,
+            touch, fps60, false, -1, "", "", false, false, buildCore)
+
+    @Test
+    fun `the same input gives the same key`() {
+        assertEquals(key(), key())
     }
 
     @Test
-    fun `the other options keep their places`() {
-        val a = args(-1, touch = true, fps60 = true, experimental = true)
-        assertTrue(a.contains("--touch"))
-        assertTrue(a.contains("--fps60"))
-        assertTrue(a.contains("--experimental"))
-        assertFalse("the frame generation is gone: no --no-lsfg", a.contains("--no-lsfg"))
-    }
-
-    /** 玩家的覆盖：自己的系统字体、整机那一份固件、多线程回放 */
-    @Test
-    fun `the player's own font and the firmware folder go on the command line`() {
-        val a = args(-1, sharedFont = "/sdcard/font.ttf", firmware = "/data/user/0/com.nx.android/files/firmware")
-        val i = a.indexOf("--shared-font")
-        assertTrue("the font is there", i >= 0)
-        assertEquals("/sdcard/font.ttf", a[i + 1])
-        val j = a.indexOf("--firmware")
-        assertTrue("the firmware folder is there", j >= 0)
-        assertEquals("/data/user/0/com.nx.android/files/firmware", a[j + 1])
+    fun `a changed game is a new key`() {
+        assertNotEquals(key(), key(game = "/storage/FB9A-DC19/games/ns/other.xci"))
+        assertNotEquals(key(), key(gameSize = 101))
+        assertNotEquals(key(), key(gameMtime = 2))
     }
 
     @Test
-    fun `no font and no firmware means no options at all`() {
-        val a = args(-1)
-        assertFalse("no --shared-font without one", a.contains("--shared-font"))
-        assertFalse("no --firmware without one", a.contains("--firmware"))
-        assertFalse("no --mt-replay without it", a.contains("--mt-replay"))
+    fun `changed keys are a new key`() {
+        assertNotEquals(key(), key(keys = "/files/build/other.keys"))
+        assertNotEquals(key(), key(keysMtime = 2))
     }
 
     @Test
-    fun `the multithread replay is a switch`() {
-        val a = args(-1, mtReplay = true)
-        assertTrue(a.contains("--mt-replay"))
-    }
-
-    /** 手机自己的语言：游戏支持就跟着它（是一个愿望，不是要求：移植不会因此失败） */
-    @Test
-    fun `the game's language is the device's, but the runtime picks it`() {
-        val a = args(-1)
-        val i = a.indexOf("--language")
-        assertTrue("the option is there", i >= 0)
-        assertEquals("system", a[i + 1])   // the pack lists the game's languages; the front chooses one at launch
-    }
-
-    @Test
-    fun `no language means no option`() {
-        val a = args(-1)
-        assertFalse("no --language-preferred without one", a.contains("--language-preferred"))
-    }
-
-    /** 内存紧张的机器：翻译少开几个进程（默认不传，移植器自己按空闲内存定） */
-    @Test
-    fun `the low memory mode is a switch`() {
-        val a = args(-1, lowMem = true)
-        assertTrue(a.contains("--low-mem"))
-    }
-
-    @Test
-    fun `no low memory mode means no option`() {
-        val a = args(-1)
-        assertFalse("no --low-mem without it", a.contains("--low-mem"))
+    fun `changed options are a new key`() {
+        assertNotEquals(key(), key(touch = true))
+        assertNotEquals(key(), key(fps60 = true))
+        assertNotEquals(key(), key(buildCore = "abc123"))
     }
 }
