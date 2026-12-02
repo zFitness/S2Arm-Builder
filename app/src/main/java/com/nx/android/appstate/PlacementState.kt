@@ -43,6 +43,12 @@ class PlacementState @Inject constructor(
         data class Failed(val reason: String) : Ui
     }
 
+    /**
+     * 就位完成后的下一棒（build-to-play-automation 的自动安装链挂在 BuildToPlayCoordinator；
+     * 构建完成的自动就位与卡上的手动就位都经过它）。钩子的异常不回头咬就位（就位这时已经落成）。
+     */
+    var afterPlaced: ((PlacedGame) -> Unit)? = null
+
     private val states = mutableStateMapOf<String, Ui>()
     private val executor = Executors.newSingleThreadExecutor { Thread(it, "s2a-placement") }
     // 已派去查的 key（普通集合，不是快照状态：stateFor 在组合期间被调，写快照状态会和
@@ -104,6 +110,8 @@ class PlacementState @Inject constructor(
             cleanIntermediates()
             states[key] = Ui.Placed(existing)
             library.rescan()
+            runCatching { afterPlaced?.invoke(existing) }
+                .onFailure { AppLog.line("[RED] 就位后的自动链触发失败：${it.message}") }
             return
         }
 
@@ -133,6 +141,8 @@ class PlacementState @Inject constructor(
         cleanIntermediates()
         states[key] = Ui.Placed(placed)
         library.rescan()
+        runCatching { afterPlaced?.invoke(placed) }
+            .onFailure { AppLog.line("[RED] 就位后的自动链触发失败：${it.message}") }
     }
 
     /**

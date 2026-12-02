@@ -70,6 +70,8 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         const val FILE_PROVIDER = "file.provider"
         // the assistant's in-game entry: the slim handle on the game screen's left edge (on by default)
         const val AGENT_BADGE = "agent.badge"
+        // 构建后自动安装（build-to-play-automation）：开 = 就位后自动装游戏 app（默认开）；关 = 就位完成即止
+        const val AUTO_INSTALL = "build.autoInstall"
     }
 
     val prefs: SharedPreferences = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)

@@ -171,6 +171,11 @@ data class AppActions(
     val onInstallApk: (File) -> Unit = {},
     // 玩（R5）：拉起已就位游戏对应的游戏 app 直接起局；没装 / 被停用 / 起不来说人话
     val onPlayGame: (GameEntry) -> Unit = {},
+    // 构建后自动安装（build-to-play-automation）：开 = 就位后自动装游戏 app（默认开）；关 = 就位完成即止
+    val autoInstall: () -> Boolean = { true },
+    val onSetAutoInstall: (Boolean) -> Unit = {},
+    // 自动安装链的状态查询（titleId → 状态；null = 链没跑过 / 开关关着）：完成卡、库页卡、详情抽屉显示失败原因
+    val autoInstallOf: (String) -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null },
     val version: () -> String,
     val keys: () -> String,
     val onShareBuildLog: (String) -> Unit,

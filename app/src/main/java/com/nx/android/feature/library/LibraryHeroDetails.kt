@@ -46,6 +46,7 @@ internal fun HeroDetails(
     profile: GameProfile? = null,
     status: GameStatus,
     gameApp: com.nx.android.domain.GameAppInstall? = null,
+    chain: com.nx.android.appstate.BuildToPlayCoordinator.Ui? = null,
     portProgress: Float,
     onBuild: () -> Unit,
     onRun: () -> Unit,
@@ -90,6 +91,29 @@ internal fun HeroDetails(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // 自动安装链（build-to-play-automation）：装上之前与失败原因在这一行；
+            // 装好了不啰嗦——主按钮已是「玩」。失败的手动入口就是主按钮（未装时是「安装 APK」）
+            when (chain) {
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Installing ->
+                    Text(
+                        stringResource(R.string.autoinstall_installing),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
+                    Text(
+                        stringResource(R.string.autoinstall_awaiting, chain.reason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Failed ->
+                    Text(
+                        stringResource(R.string.autoinstall_failed, chain.reason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NxPalette.Danger,
+                    )
+                else -> Unit
+            }
         }
         Spacer(Modifier.height(14.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

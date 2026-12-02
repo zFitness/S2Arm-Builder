@@ -999,6 +999,21 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         Hint(locale.str(R.string.lib_placed_guide), size = 11.sp)
+                                        // 自动安装链（build-to-play-automation）：装上之前与失败原因在这一行；
+                                        // 失败的手动入口就是上面的「安装 APK」按钮，重试在构建完成卡
+                                        when (val chain = actions.autoInstallOf(placed.titleId)) {
+                                            is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Installing ->
+                                                Hint(locale.str(R.string.autoinstall_installing), size = 11.sp)
+                                            is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
+                                                Hint(locale.str(R.string.autoinstall_awaiting, chain.reason), size = 11.sp)
+                                            is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Failed ->
+                                                Text(
+                                                    locale.str(R.string.autoinstall_failed, chain.reason),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = NxPalette.Danger, fontSize = 11.sp,
+                                                )
+                                            else -> Unit
+                                        }
                                     }
                                 }
                                 else -> {

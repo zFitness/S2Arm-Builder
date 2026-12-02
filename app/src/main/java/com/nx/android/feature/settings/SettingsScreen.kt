@@ -92,6 +92,7 @@ import java.io.File
  */
 enum class SettingsSection(@StringRes val title: Int) {
     ENVIRONMENT(R.string.env_section),
+    BUILD(R.string.set_section_build),
     STORAGE(R.string.set_section_storage),
     ABOUT(R.string.set_section_about),
 }
@@ -143,6 +144,7 @@ fun SettingsScreen(ob: OnboardingState, build: EnvBuildState, update: UpdateView
                 ) {
                     when (section) {
                         SettingsSection.ENVIRONMENT -> EnvironmentSection(ob, build, actions, onRequest)
+                        SettingsSection.BUILD -> BuildSection(actions)
                         SettingsSection.STORAGE -> StorageSection(storageViewModel)
                         SettingsSection.ABOUT -> AboutSection(ob, update, actions)
                     }
@@ -211,6 +213,27 @@ private fun EnvironmentSection(ob: OnboardingState, build: EnvBuildState, action
         onClear = { actions.onClearFirmware() },
     )
     FirmwareHint()
+}
+
+/**
+ * 构建：构建成功后做什么（build-to-play-automation）。
+ *
+ * 「构建后自动安装」默认开：就位 → 静默装（root，失败回退系统安装器确认一次）→ 库页可玩，
+ * 一键到底；关掉回 R4 手动链（就位完成即止，装机按钮等玩家）。链的失败原因与重试在
+ * 构建完成卡与库页卡上，不在这里。
+ */
+@Composable
+private fun BuildSection(actions: AppActions) {
+    var autoInstall by remember { mutableStateOf(actions.autoInstall()) }
+    SwitchRow(
+        title = stringResource(R.string.set_auto_install_title),
+        checked = autoInstall,
+        note = stringResource(R.string.set_auto_install_note),
+        onChange = { on ->
+            actions.onSetAutoInstall(on)
+            autoInstall = on
+        },
+    )
 }
 
 /** prod.keys 的路径行：状态点 + 路径 + 修改 / 清除（keys 选一次永久记住，清除后下次构建重新问） */

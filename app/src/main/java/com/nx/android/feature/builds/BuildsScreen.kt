@@ -350,6 +350,36 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
                     style = MaterialTheme.typography.bodySmall, color = NxPalette.Danger)
             else -> Unit
         }
+        // 自动安装链（build-to-play-automation）：就位完成后自动装游戏 app，每步一行状态；
+        // 失败给原因 + 重试 / 手动装入口，不静默吞
+        val placedGame = (state as? com.nx.android.appstate.PlacementState.Ui.Placed)?.game
+        if (placedGame != null) {
+            when (val chain = viewModel.autoInstall.stateFor(placedGame.titleId)) {
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Installing ->
+                    Hint(stringResource(R.string.autoinstall_installing))
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
+                    Hint(stringResource(R.string.autoinstall_awaiting, chain.reason))
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Done ->
+                    Hint(stringResource(R.string.autoinstall_done, chain.pkg, chain.millis / 1000f))
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Present ->
+                    Hint(stringResource(R.string.autoinstall_present, chain.pkg))
+                is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Failed -> {
+                    Text(
+                        stringResource(R.string.autoinstall_failed, chain.reason),
+                        style = MaterialTheme.typography.bodySmall, color = NxPalette.Danger,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QuietButton(stringResource(R.string.autoinstall_retry), onClick = {
+                            viewModel.autoInstall.retry(placedGame)
+                        })
+                        QuietButton(stringResource(R.string.lib_install_apk), onClick = {
+                            actions.onInstallApk(placedGame.installSource() ?: File(placedGame.apkPath))
+                        })
+                    }
+                }
+                null -> Unit
+            }
+        }
     }
 }
 

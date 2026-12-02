@@ -185,6 +185,9 @@
     <string name="set_language_en">English</string>
     <string name="set_language_note">App 自己的语言。游戏自己的语言在库页的抽屉里，一个游戏一个。</string>
     <string name="set_keys_not_set">还没有设置</string>
+    <string name="set_section_build">构建</string>
+    <string name="set_auto_install_title">构建后自动安装</string>
+    <string name="set_auto_install_note">构建成功后自动就位并把游戏 app 装上（root 静默装；静默不可用就转系统安装器，确认一次），库页直接变「可玩」。关掉：就位完成即止，装机按钮等你点。</string>
     <string name="set_section_storage">存储</string>
     <string name="set_section_display">画面</string>
     <string name="set_section_agent">Agent</string>
@@ -472,6 +475,12 @@
     <string name="placement_placed">已就位：%1$s</string>
     <string name="placement_guide">到游戏 app：更多 → 原地使用游戏，选这个文件夹</string>
     <string name="placement_failed">就位失败：%1$s</string>
+    <string name="autoinstall_installing">正在静默安装游戏 app…</string>
+    <string name="autoinstall_awaiting">静默安装不可用（%1$s）——已转系统安装器，请确认一次</string>
+    <string name="autoinstall_done">游戏 app 已装好：%1$s（%2$.1f 秒）——库页点「玩」</string>
+    <string name="autoinstall_present">游戏 app 已在机上（更新版）：%1$s——库页点「玩」</string>
+    <string name="autoinstall_failed">自动安装失败：%1$s</string>
+    <string name="autoinstall_retry">重试</string>
     <string name="install_apk_missing">APK 不在了：%1$s——重新构建一局</string>
     <string name="install_apk_failed">安装器起不来：%1$s</string>
     <string name="lib_log_needs_storage">需要存储权限：日志要写进下载目录</string>

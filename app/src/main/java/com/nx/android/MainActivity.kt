@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var envBuild: EnvBuildState
     @Inject lateinit var keysStore: com.nx.android.data.KeysStore
     @Inject lateinit var gameApps: com.nx.android.data.GameAppLauncher
+    @Inject lateinit var buildToPlay: com.nx.android.appstate.BuildToPlayCoordinator
     @Inject lateinit var update: UpdateState
     /** 页面状态快照：构建页/库页的事实落一份文件（原给助手读；agent 已砍，快照机制保留） */
     @Inject lateinit var pageState: PageStateStore
@@ -227,6 +228,10 @@ class MainActivity : ComponentActivity() {
         onInstallApk = { apk -> installApk(apk) },
         // 玩（R5）：拉起游戏 app 直接起局
         onPlayGame = { e -> playPlaced(e) },
+        // 构建后自动安装（build-to-play-automation）：默认开；关 = 就位完成即止（R4 手动链）
+        autoInstall = { prefs.bool(PrefsStore.AUTO_INSTALL, true) },
+        onSetAutoInstall = { on -> prefs.put(PrefsStore.AUTO_INSTALL, on) },
+        autoInstallOf = { titleId -> buildToPlay.stateFor(titleId) },
         version = { versionName() },
         keys = { prefs.keys },
         // 固件：整机级的一份，导入 zip 解到 App 的私有目录（可选项）

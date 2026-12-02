@@ -54,6 +54,7 @@ class BuildsViewModel @Inject constructor(
     val library: LibraryState,
     val port: PortState,
     val placement: com.nx.android.appstate.PlacementState,
+    val autoInstall: com.nx.android.appstate.BuildToPlayCoordinator,
     private val sessions: BuildSessionRepository,
     inspector: GameInspector,
     private val prefs: PrefsStore,

@@ -9,13 +9,15 @@ import org.junit.Test
  *
  * port-nx2a-app-shell（design D2/D3）：驱动下载区、助手区、构建包（Build packs）页随被砍子系统隐藏，
  * 清单只剩环境 / 存储 / 关于；待 S2Arm 对应物接入后恢复。
+ *
+ * build-to-play-automation：加「构建」分区（环境之后）——「构建后自动安装」开关住在这里。
  */
 class SettingsSectionTest {
 
     @Test
-    fun theSettingsPageHasThreeSections() {
+    fun theSettingsPageHasFourSections() {
         assertEquals(
-            listOf("ENVIRONMENT", "STORAGE", "ABOUT"),
+            listOf("ENVIRONMENT", "BUILD", "STORAGE", "ABOUT"),
             SettingsSection.entries.map { it.name },
         )
     }

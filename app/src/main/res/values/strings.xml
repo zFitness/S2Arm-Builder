@@ -186,6 +186,9 @@
     <string name="set_language_en">English</string>
     <string name="set_language_note">The app\'s own language. The game\'s own language is in the library\'s drawer, one game at a time.</string>
     <string name="set_keys_not_set">Not set yet</string>
+    <string name="set_section_build">Build</string>
+    <string name="set_auto_install_title">Install after build</string>
+    <string name="set_auto_install_note">When a build finishes, the game app is placed into Games and installed automatically (silently with root; if that is unavailable, the system installer asks once), and the library card turns playable. Off: stop after placing — the install button waits for you.</string>
     <string name="set_section_storage">Storage</string>
     <string name="set_section_display">Display</string>
     <string name="set_section_agent">Assistant</string>
@@ -473,6 +476,12 @@
     <string name="placement_placed">Placed: %1$s</string>
     <string name="placement_guide">In the game app: More → Use game in place, pick this folder</string>
     <string name="placement_failed">Placement failed: %1$s</string>
+    <string name="autoinstall_installing">Installing the game app silently…</string>
+    <string name="autoinstall_awaiting">Silent install unavailable (%1$s) — the system installer is up, confirm once</string>
+    <string name="autoinstall_done">Game app installed: %1$s (%2$.1f s) — tap Play in the library</string>
+    <string name="autoinstall_present">Game app already on the phone (newer): %1$s — tap Play in the library</string>
+    <string name="autoinstall_failed">Auto-install failed: %1$s</string>
+    <string name="autoinstall_retry">Retry</string>
     <string name="install_apk_missing">The APK is gone: %1$s — build again</string>
     <string name="install_apk_failed">The installer would not start: %1$s</string>
     <string name="lib_log_needs_storage">Storage permission needed: the log is written to the download folder</string>
