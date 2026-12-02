@@ -169,6 +169,8 @@ data class AppActions(
     val onToast: (String) -> Unit,
     // 装已就位产物的 game.apk（FileProvider → 系统安装器；覆盖装保留游戏 app 数据）
     val onInstallApk: (File) -> Unit = {},
+    // 玩（R5）：拉起已就位游戏对应的游戏 app 直接起局；没装 / 被停用 / 起不来说人话
+    val onPlayGame: (GameEntry) -> Unit = {},
     val version: () -> String,
     val keys: () -> String,
     val onShareBuildLog: (String) -> Unit,

@@ -112,7 +112,10 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         },
         onBuild = { e -> build(e) },
         onRun = { e -> e.pack?.let { actions.onRun(it.pack, e.label) } },
-        onInstall = { e -> e.placed?.let { actions.onInstallApk(File(it.apkPath)) } },
+        // 玩（R5）：拉起游戏 app 直接起局；没装 / 被停用 / 起不来由 MainActivity 说人话
+        onPlay = { e -> actions.onPlayGame(e) },
+        // 装机引导：装已就位的 game.apk（就位目录的兄弟文件优先，私有 release 兜底）
+        onInstall = { e -> e.placed?.let { actions.onInstallApk(it.installSource() ?: File(it.apkPath)) } },
         onViewBuild = { e ->
             // 正在构建：去构建页看进度（第一次构建还没有源文件的记忆，就带着正在跑的那个）
             val target = e.source ?: port.gameFile.takeIf { port.running }?.let { File(it) }
@@ -134,18 +137,22 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
     /** 这个游戏的状态 */
     fun statusOf(e: GameEntry): GameStatus = lib.statusOf(e)
 
+    /** 已就位卡的游戏 app 安装态（随库扫描刷新；还没查出来是 null） */
+    fun gameAppOf(e: GameEntry): com.nx.android.domain.GameAppInstall? = lib.gameAppInstalls[e.titleId]
+
     /**
-     * 主动作：把选中的游戏跑起来 / 去构建 / 看构建的进度 / 装已就位的 APK。
+     * 主动作：把选中的游戏跑起来 / 去构建 / 看构建的进度 / 装已就位的 APK / 玩。
      *
      * 与左下角那个主按钮同一条路（`mainActionOf`）。占用不在这里拦：点了会被门拒绝并说明。
      * port-nx2a-app-shell（design D3）：RUN 拉起的是内嵌 player，入口已随主按钮一起隐藏；
-     * 手柄确认键走到这里也不发车——待 S2Arm 游戏 app 接入后恢复。
+     * 已就位卡的 PLAY 拉起 S2Arm 游戏 app（R5 接的那扇门）。
      */
     fun runMainAction() {
         val entry = visible.getOrNull(heroIndex) ?: return
-        when (mainActionOf(statusOf(entry))) {
+        when (mainActionOf(statusOf(entry), gameAppOf(entry))) {
             MainAction.VIEW_BUILD -> libraryActions.onViewBuild(entry)
             MainAction.RUN -> Unit   // 内嵌 player 已砍（port-nx2a-app-shell）：待 S2Arm 游戏 app 接入后恢复
+            MainAction.PLAY -> libraryActions.onPlay(entry)
             MainAction.INSTALL -> libraryActions.onInstall(entry)
             MainAction.BUILD -> libraryActions.onBuild(entry)
         }
@@ -171,6 +178,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         entries = visible,
         heroIndex = heroIndex,
         statusOf = { statusOf(it) },
+        gameAppOf = { gameAppOf(it) },
         profileOf = { lib.profileOf(it) },
         portProgress = port.progress,
         actions = libraryActions,
@@ -194,7 +202,7 @@ fun LibraryRoute(viewModel: LibraryViewModel, port: PortState,
         navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible)
 }
 
-/** 页面上的动作：选一个游戏、构建、运行、装已就位的 APK、看正在跑的构建、开配置 */
+/** 页面上的动作：选一个游戏、构建、运行、玩（拉起游戏 app）、装已就位的 APK、看正在跑的构建、开配置 */
 internal data class LibraryActions(
     val onSelect: (Int) -> Unit,
     val onBuild: (GameEntry) -> Unit,
@@ -202,6 +210,7 @@ internal data class LibraryActions(
     val onInstall: (GameEntry) -> Unit,
     val onViewBuild: (GameEntry) -> Unit,
     val onConfigure: (GameEntry) -> Unit,
+    val onPlay: (GameEntry) -> Unit = {},
 )
 
 /**
@@ -215,6 +224,7 @@ internal fun LibraryContent(
     entries: List<GameEntry>,
     heroIndex: Int,
     statusOf: (GameEntry) -> GameStatus,
+    gameAppOf: (GameEntry) -> com.nx.android.domain.GameAppInstall? = { null },
     profileOf: (String) -> GameProfile? = { null },
     portProgress: Float,
     actions: LibraryActions,
@@ -225,7 +235,7 @@ internal fun LibraryContent(
 ) {
     val sel = entries.getOrNull(heroIndex)
     // 提示条上确认键那一项写的文案：与左下角主按钮完全一样（同一个 mainActionOf）
-    val mainLabel = sel?.let { e -> mainActionLabel(mainActionOf(statusOf(e))) }
+    val mainLabel = sel?.let { e -> mainActionLabel(mainActionOf(statusOf(e), gameAppOf(e))) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
@@ -266,9 +276,11 @@ internal fun LibraryContent(
                 entry = entry,
                 profile = profileOf(entry.titleId),
                 status = statusOf(entry),
+                gameApp = gameAppOf(entry),
                 portProgress = portProgress,
                 onBuild = { actions.onBuild(entry) },
                 onRun = { actions.onRun(entry) },
+                onPlay = { actions.onPlay(entry) },
                 onInstall = { actions.onInstall(entry) },
                 onViewBuild = { actions.onViewBuild(entry) },
                 onConfigure = { actions.onConfigure(entry) },

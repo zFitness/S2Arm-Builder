@@ -458,9 +458,14 @@
     <string name="lib_empty_hint">Pick a game file on the build page; it shows up here right away.</string>
     <string name="lib_view_builds">See the build</string>
     <string name="lib_install_apk">Install APK</string>
+    <string name="lib_play">Play</string>
     <string name="lib_placed_status">Built — to install / use in place</string>
     <string name="lib_placed_path">Placed at: %1$s</string>
     <string name="lib_placed_guide">In the game app: More → Use game in place, pick this folder</string>
+    <string name="play_not_installed">The game app is not installed yet — install the APK first</string>
+    <string name="play_disabled">The game app is disabled — enable it in the system settings, then play</string>
+    <string name="play_apk_unreadable">The placed game.apk has no readable package name: %1$s</string>
+    <string name="play_failed">The game app would not start: %1$s</string>
     <string name="placement_place">Place into Games</string>
     <string name="placement_retry">Place again</string>
     <string name="placement_checking">Checking the placement…</string>

@@ -50,10 +50,17 @@ class LibraryState @Inject constructor(private val port: PortState,
                    private val configRepository: GameConfigRepository,
                    private val operations: LibraryOperationCoordinator,
                    private val profiles: ProfileReader,
-                   private val snapshot: LibrarySnapshot) {
+                   private val snapshot: LibrarySnapshot,
+                   private val gameApps: com.nx.android.data.GameAppLauncher) {
 
     /** 库里的卡：一个游戏一张 */
     var games by mutableStateOf(listOf<GameEntry>()); private set
+
+    /**
+     * 已就位卡的游戏 app 安装态（titleId → 安装态）：随库扫描一起刷新（后台线程查 PackageManager），
+     * 库页 / 详情页的「玩」按它分流——装了「玩」，没装「安装 APK」。
+     */
+    var gameAppInstalls by mutableStateOf(mapOf<String, com.nx.android.domain.GameAppInstall>()); private set
 
     var scanning by mutableStateOf(false); private set
 
@@ -78,7 +85,12 @@ class LibraryState @Inject constructor(private val port: PortState,
                     .onFailure { AppLog.line("Library snapshot failed: ${it.message}") }
             }
         },
-        publish = { games = it },
+        publish = { result ->
+            games = result
+            // 游戏 app 安装态跟卡一起发布（同一后台线程：PackageManager 查询不进主线程）；
+            // 装机 / 卸装后回到库页会 rescan（MainActivity.onResume），状态跟着新
+            gameAppInstalls = gameApps.installsFor(result)
+        },
         setScanning = { scanning = it },
         onFailure = { AppLog.line("Library scan failed: ${it.message}") },
     )

@@ -9,4 +9,7 @@
     <external-path name="downloads" path="Download/nx2android/" />
     <external-files-path name="external-files" path="nx2android/" />
     <files-path name="build-releases" path="build/out/android-releases/" />
+    <!-- 装机引导（R5）：已就位的 game.apk 兄弟文件（/sdcard/S2Arm/Games/<titleId>/game.apk）
+         也经 FileProvider 递给系统安装器——私有 release 被清时它还在 -->
+    <external-path name="placed-games" path="S2Arm/Games/" />
 </paths>

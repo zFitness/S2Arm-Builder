@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -144,6 +145,9 @@ import com.nx.android.core.ui.nav.NavKey
 import com.nx.android.core.ui.nav.OnNavKey
 import com.nx.android.core.ui.failureText
 import com.nx.android.core.ui.theme.NxPalette
+import com.nx.android.feature.library.MainAction
+import com.nx.android.feature.library.mainActionLabel
+import com.nx.android.feature.library.mainActionOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -945,6 +949,56 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                                         Hint(locale.str(R.string.lib_artifact_missing_state))
                                     } else {
                                         Hint(locale.str(R.string.builds_artifact_path, ported.pack.absolutePath), size = 11.sp)
+                                    }
+                                }
+                                status == GameStatus.PLACED -> {
+                                    val placed = e.placed
+                                    if (placed == null) {
+                                        Hint(locale.str(R.string.lib_artifact_missing_state))
+                                    } else {
+                                        // 已就位（R5）展示区：图标 / 名称 / titleId / 占用体积——数据来自就位台账
+                                        //（就位时从 Games/<titleId> 与 artifact.json 记入），图标是就位目录里的 icon.jpg
+                                        val icon by rememberGameIcon(File(placed.path, "icon.jpg").absolutePath, 96)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            icon?.let {
+                                                Image(
+                                                    it, null,
+                                                    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+                                                    contentScale = ContentScale.Crop,
+                                                )
+                                            }
+                                            Column {
+                                                Text(
+                                                    e.label,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    listOfNotNull(titleId, sizeText(placed.bytes)).joinToString("  ·  "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        Hint(locale.str(R.string.lib_placed_path, placed.path), size = 11.sp)
+                                        // 玩 / 装机引导：与库页主按钮同一个 mainActionOf（装了「玩」，没装「安装 APK」）
+                                        val action = mainActionOf(status, lib.gameAppInstalls[e.titleId])
+                                        CapsuleButton(
+                                            mainActionLabel(action),
+                                            onClick = {
+                                                when (action) {
+                                                    MainAction.PLAY -> actions.onPlayGame(e)
+                                                    MainAction.INSTALL ->
+                                                        actions.onInstallApk(placed.installSource() ?: File(placed.apkPath))
+                                                    else -> {}
+                                                }
+                                            },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Hint(locale.str(R.string.lib_placed_guide), size = 11.sp)
                                     }
                                 }
                                 else -> {

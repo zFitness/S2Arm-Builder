@@ -45,19 +45,21 @@ internal fun HeroDetails(
     entry: GameEntry,
     profile: GameProfile? = null,
     status: GameStatus,
+    gameApp: com.nx.android.domain.GameAppInstall? = null,
     portProgress: Float,
     onBuild: () -> Unit,
     onRun: () -> Unit,
     onInstall: () -> Unit = {},
     onViewBuild: () -> Unit,
     onConfigure: () -> Unit,
+    onPlay: () -> Unit = {},
 ) {
     val ported = entry.pack
     // Title ID：游戏的身份（还没构建过的还没有）
     val titleId = entry.titleId
-    // 主按钮的三种走法：正在构建（去看进度）、已完成（去运行）、其余（去构建）
+    // 主按钮的走法：正在构建（去看进度）、已完成（去运行）、已就位（玩 / 装机引导）、其余（去构建）
     // 主动作只有这一份实现：触屏的按钮、手柄的确认键、提示条上的文案都走它
-    val action = mainActionOf(status)
+    val action = mainActionOf(status, gameApp)
     val actionLabel = mainActionLabel(action)
     // 已经移植完的：配置钮写的是「运行配置」，其余是「移植配置」
     val running = status == GameStatus.DONE
@@ -93,7 +95,8 @@ internal fun HeroDetails(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             // 主按钮：未移植 ▶ 构建（携带游戏与配置跳到构建页），移植中变「查看构建」，
             // 有包 ▶ 运行（App 内直接进游戏；运行库过期时游戏页的 Loading 自己补齐），
-            // 已就位 ▶ 安装 APK（FileProvider 装私有 release 里的 game.apk，覆盖装保留游戏 app 数据）
+            // 已就位且游戏 app 已装 ▶ 玩（R5：拉起游戏 app 直接起局），已就位未装 ▶ 安装 APK
+            //（FileProvider 装已就位的 game.apk，覆盖装保留游戏 app 数据）
             // port-nx2a-app-shell（design D3）：▶ 运行拉起的是内嵌 player，按钮隐藏不删，
             // 待 S2Arm 游戏 app 接入后恢复
             if (action != MainAction.RUN) {
@@ -105,6 +108,7 @@ internal fun HeroDetails(
                             when (action) {
                                 MainAction.VIEW_BUILD -> onViewBuild()
                                 MainAction.RUN -> onRun()
+                                MainAction.PLAY -> onPlay()
                                 MainAction.INSTALL -> onInstall()
                                 MainAction.BUILD -> onBuild()
                             }

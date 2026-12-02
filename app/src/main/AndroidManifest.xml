@@ -28,6 +28,16 @@
          玩家在系统弹窗里确认才装）。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 玩（R5）：拉起游戏 app（org.s2arm.game.*）前要看得见它——包可见性声明（安卓 11+）：
+         带 MAIN/LAUNCHER 入口的 app 对查询可见（游戏 app 的跳板 IconEntryActivity 挂这个 filter），
+         装机检测（getPackageInfo）与拉起（显式 intent 到它的 MainActivity）都靠它。 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".NxApp"
         android:allowBackup="false"

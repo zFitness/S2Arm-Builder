@@ -28,6 +28,15 @@ data class PlacedGame(
         .put("contentRoot", contentRoot)
         .put("placedAt", placedAt).put("files", files).put("bytes", bytes)
 
+    /**
+     * 装机用的 APK：私有 release 里的 game.apk 优先（R4 踩通的装机通道；真机上把就位目录的兄弟
+     * 文件递给系统安装器后它被删掉过一次——安装器对源包有处置权，私有副本它碰不到），就位目录
+     * 的兄弟文件兜底。两份字节相同（就位时逐文件核过长度，游戏 app 登记时还按 index.tsv 核
+     * SHA-256）。都不在 → null（调用方说人话）。
+     */
+    fun installSource(): java.io.File? =
+        java.io.File(apkPath).takeIf { it.isFile } ?: java.io.File(path, "game.apk").takeIf { it.isFile }
+
     companion object {
         fun fromJson(o: JSONObject): PlacedGame? {
             val titleId = o.optString("titleId")

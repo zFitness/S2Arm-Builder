@@ -457,9 +457,14 @@
     <string name="lib_empty_hint">去构建页选一个游戏文件，它会立刻出现在这里。</string>
     <string name="lib_view_builds">查看构建</string>
     <string name="lib_install_apk">安装 APK</string>
+    <string name="lib_play">玩</string>
     <string name="lib_placed_status">已出包，待装机 / 原地使用</string>
     <string name="lib_placed_path">已就位：%1$s</string>
     <string name="lib_placed_guide">到游戏 app：更多 → 原地使用游戏，选这个文件夹</string>
+    <string name="play_not_installed">游戏 app 还没装：先点「安装 APK」</string>
+    <string name="play_disabled">游戏 app 被停用了：到系统设置里启用后再玩</string>
+    <string name="play_apk_unreadable">就位目录里的 game.apk 读不出包名：%1$s</string>
+    <string name="play_failed">游戏 app 起不来：%1$s</string>
     <string name="placement_place">就位到 Games</string>
     <string name="placement_retry">重新就位</string>
     <string name="placement_checking">正在查看就位状态…</string>

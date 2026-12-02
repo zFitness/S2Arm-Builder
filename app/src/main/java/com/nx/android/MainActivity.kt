@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var envCheck: EnvCheckState
     @Inject lateinit var envBuild: EnvBuildState
     @Inject lateinit var keysStore: com.nx.android.data.KeysStore
+    @Inject lateinit var gameApps: com.nx.android.data.GameAppLauncher
     @Inject lateinit var update: UpdateState
     /** 页面状态快照：构建页/库页的事实落一份文件（原给助手读；agent 已砍，快照机制保留） */
     @Inject lateinit var pageState: PageStateStore
@@ -221,9 +222,11 @@ class MainActivity : ComponentActivity() {
             } else toast(locale.str(R.string.shortcut_unsupported))
         },
         onToast = { toast(it) },
-        // 装已就位产物的 game.apk：FileProvider 把私有 release 里的 APK 递给系统安装器
-        // （file_paths.xml 的 files-path 覆盖 build/out/android-releases/）；覆盖装不动游戏 app 的数据
+        // 装已就位产物的 game.apk：FileProvider 把 APK 递给系统安装器（file_paths.xml 的
+        // files-path 覆盖私有 release、external-path 覆盖就位目录）；覆盖装不动游戏 app 的数据
         onInstallApk = { apk -> installApk(apk) },
+        // 玩（R5）：拉起游戏 app 直接起局
+        onPlayGame = { e -> playPlaced(e) },
         version = { versionName() },
         keys = { prefs.keys },
         // 固件：整机级的一份，导入 zip 解到 App 的私有目录（可选项）
@@ -277,9 +280,30 @@ class MainActivity : ComponentActivity() {
     )
 
     /**
-     * 装已就位产物的 game.apk：经 FileProvider（${applicationId}.fileprovider）把私有 release 里的
-     * APK 递给系统安装器。安装器自己的界面说结果（签名不符 / 空间不足都在它那儿）；起不来安装器
-     * （没有安装器、APK 不在）在这里说人话，不静默。
+     * 玩（R5）：拉起已就位游戏对应的游戏 app 直接起局。包名与安装态的判定都在 GameAppLauncher
+     *（权威源是就位产物的 game.apk：就位目录兄弟文件优先、私有 release 同字节副本兜底）；
+     * 成了游戏 app 前台起局，败了在这里说人话，不静默。
+     */
+    private fun playPlaced(e: com.nx.android.domain.GameEntry) {
+        val placed = e.placed ?: return
+        when (val r = gameApps.launch(placed)) {
+            is com.nx.android.domain.PlayResult.Started -> Unit   // 游戏 app 前台起局
+            is com.nx.android.domain.PlayResult.NotInstalled ->
+                toast(locale.str(R.string.play_not_installed))
+            is com.nx.android.domain.PlayResult.Disabled ->
+                toast(locale.str(R.string.play_disabled))
+            is com.nx.android.domain.PlayResult.Unreadable ->
+                toast(locale.str(R.string.play_apk_unreadable, r.detail))
+            is com.nx.android.domain.PlayResult.Failed ->
+                toast(locale.str(R.string.play_failed, r.detail))
+        }
+    }
+
+    /**
+     * 装已就位产物的 game.apk：经 FileProvider（${applicationId}.fileprovider）把 APK 递给系统
+     * 安装器（私有 release 优先、就位目录兄弟文件兜底——PlacedGame.installSource）。安装器自己的
+     * 界面说结果（签名不符 / 空间不足都在它那儿）；起不来安装器（没有安装器、APK 不在）在这里
+     * 说人话，不静默。
      */
     private fun installApk(apk: File) {
         if (!apk.isFile) { toast(locale.str(R.string.install_apk_missing, apk.absolutePath)); return }

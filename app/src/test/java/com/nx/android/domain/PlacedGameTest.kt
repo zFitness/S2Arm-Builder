@@ -47,4 +47,41 @@ class PlacedGameTest {
         assertNull(InPlaceLayout.titleIdFromArtifact("not json"))
         assertNull(InPlaceLayout.titleIdFromArtifact("""{"details":{"titleId":"short"}}"""))
     }
+
+    @Test
+    fun `the install source is the private release apk first`() {
+        val dir = kotlin.io.path.createTempDirectory("placed-test").toFile()
+        try {
+            val sibling = java.io.File(dir, "game.apk").apply { writeBytes(byteArrayOf(1)) }
+            val release = java.io.File(dir, "release.apk").apply { writeBytes(byteArrayOf(2)) }
+            val game = PlacedGame("0100A3D008C5C000", dir.absolutePath, "", release.absolutePath, "")
+            assertEquals(release, game.installSource())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `the install source falls back to the placed sibling apk`() {
+        val dir = kotlin.io.path.createTempDirectory("placed-test").toFile()
+        try {
+            val sibling = java.io.File(dir, "game.apk").apply { writeBytes(byteArrayOf(1)) }
+            val game = PlacedGame("0100A3D008C5C000", dir.absolutePath, "",
+                java.io.File(dir, "gone.apk").absolutePath, "")
+            assertEquals(sibling, game.installSource())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `no apk anywhere means no install source`() {
+        val dir = kotlin.io.path.createTempDirectory("placed-test").toFile()
+        try {
+            val game = PlacedGame("0100A3D008C5C000", dir.absolutePath, "", java.io.File(dir, "gone.apk").absolutePath, "")
+            assertNull(game.installSource())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }
