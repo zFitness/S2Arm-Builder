@@ -65,7 +65,6 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
             // the S2Arm packaging's inputs
             "S2A_PY" to paths.python.absolutePath,
             "S2A_PYTHON" to paths.python.absolutePath,
-            "S2A_REWRITER_C" to paths.rewriter.absolutePath,
             "S2A_ANDROID_ENGINE" to paths.engine.absolutePath,
             "S2A_NX_UNPACK" to paths.nxUnpack.absolutePath,
             // the launcher's prebuilt tools (romfs_index, tzdata): no dotnet build / make in the guest
@@ -139,6 +138,7 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
         checkSpace()
         Log.i(TAG, "the environment is built again: $want")
         for (dir in EnvPayload.replaced(paths)) dir.deleteRecursively()
+    for (dir in EnvPayload.legacy(paths)) dir.deleteRecursively()   // 旧布局的顶层孤儿（如 s2a-engine），新布局不再产出
         val bytes = payloadBytes()
         val total = if (bytes > 0) bytes else 1L
         ctx.assets.open(PAYLOAD_ASSET).use { raw ->
@@ -203,15 +203,16 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
      * Rewrites the interpreter of the programs that are started directly (python, the .NET runtime, the
      * rewriter, nx_unpack): Android has no /lib, and the rootfs the payload carries was built for another
      * app's path. Idempotent (patch_interp.py leaves an already-patched file alone), so the doctor runs it
-     * before its own check.
+     * before its own check. Binaries/Prepare is walked recursively, so the rewriter under it
+     * (Binaries/Prepare/rewriter/s2a-rewrite) is covered by the directory target.
      */
     fun patchInterpreters() {
         val script = File(paths.tool, "tools/patch_interp.py")
         if (!script.exists()) throw IOException("The interpreter patch tool is missing")
         val targets = listOf(
             File(paths.tool, "toolchain"), File(paths.rootfs, "usr/bin"), File(paths.rootfs, "usr/sbin"),
-            File(paths.tool, "nx_unpack"), paths.rewriter,
-            File(paths.tool, "s2a/Binaries/Prepare"),   // the launcher's prebuilt tools (romfs_index)
+            File(paths.tool, "nx_unpack"),
+            File(paths.tool, "s2a/Binaries/Prepare"),   // the launcher's prebuilt tools (romfs_index, the rewriter)
         ).filter { it.exists() }
         for (t in targets) {
             val pb = ProcessBuilder(paths.loader.absolutePath, paths.python.absolutePath,

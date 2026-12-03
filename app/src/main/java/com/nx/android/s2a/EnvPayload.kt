@@ -15,15 +15,21 @@ object EnvPayload {
         return environmentThere
     }
 
-    /** The folders a rebuild replaces: the environment itself, nothing else. */
+    /** The folders a rebuild replaces: the environment itself, nothing else. The engine and the
+     *  rewriter live inside the tool tree (tool/s2a/Binaries/...), so tool covers them. */
     fun replaced(paths: AppPaths): List<File> =
-        listOf(paths.rootfs, paths.tool, paths.engine, paths.fonts)
+        listOf(paths.rootfs, paths.tool, paths.fonts)
+
+    /** Top-level folders from older payload layouts that the current layout no longer produces:
+     *  the engine used to live at files/s2a-engine, now at tool/s2a/Binaries/Android/engine. A
+     *  rebuild deletes them once (idempotent); replaced() must not cover them — nothing rewrites them. */
+    fun legacy(paths: AppPaths): List<File> =
+        listOf(File(paths.files, "s2a-engine"))
 
     /** Where the archive's trees land: the first segment of an entry's path says which root it belongs to. */
     fun roots(paths: AppPaths): Map<String, File> = mapOf(
         "rootfs" to paths.rootfs,
         "tool" to paths.tool,
-        "s2a-engine" to paths.engine,
         "s2a-fonts" to paths.fonts,
     )
 }

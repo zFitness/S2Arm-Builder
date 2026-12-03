@@ -42,13 +42,13 @@ def fix_symlinks(root: Path) -> int:
     return total
 
 
-def fix_shebangs(root: Path, dirs) -> int:
+def fix_shebangs(root: Path, dirs, skip=()) -> int:
     n = 0
     for d in dirs:
         if not d.is_dir():
             continue
         for p in sorted(d.rglob('*')):
-            if not p.is_file() or p.is_symlink():
+            if not p.is_file() or p.is_symlink() or any(s in p.parents for s in skip):
                 continue
             try:
                 head = p.open('rb').read(128)
@@ -84,8 +84,12 @@ def main():
     tool = Path(sys.argv[2])
     links = fix_symlinks(root)
     # the S2Arm tree too: its helper scripts (tools/bin/timeout is perl, pack/*.sh are bash,
-    # graphics tools are env-python) are exec'd by PATH with absolute shebangs
-    shebangs = fix_shebangs(root, [root / 'usr/bin', root / 'usr/sbin', tool / 'bin', tool / 's2a'])
+    # graphics tools are env-python) are exec'd by PATH with absolute shebangs — except
+    # runtime/rewriter: the prebuilt rewriter's .source sidecar fingerprints those exact bytes
+    # (pack/rewriter.py source_digest()); a rewritten shebang would strand the prebuilt binary,
+    # and every script there is started through an explicit python anyway.
+    shebangs = fix_shebangs(root, [root / 'usr/bin', root / 'usr/sbin', tool / 'bin', tool / 's2a'],
+                            skip=(tool / 's2a' / 'runtime' / 'rewriter',))
     print(f'guest_fix: {links} symlinks relativized, {shebangs} shebangs rewritten')
 
 

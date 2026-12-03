@@ -39,10 +39,11 @@ class AppPaths @Inject constructor(
     val agentModels = AgentLayout.modelsFile(agent) // the model profiles (the keys are encrypted)
 
     // ---- the S2Arm payload's own trees (swap-guest-env-to-s2arm) ---------------------------------------------
-    // The payload's archive lands these beside rootfs/ and tool/; the environment's rebuild replaces them
+    // The payload's archive lands rootfs/ and s2a-fonts/ beside tool/; the engine and the rewriter live
+    // inside the tool tree (tool/s2a/Binaries/...). The environment's rebuild replaces them
     // (s2a/EnvPayload.replaced) and never touches build/.
 
-    val engine = File(files, "s2a-engine")   // the prebuilt game engine (engine.apk)
+    val engine = File(tool, "s2a/Binaries/Android/engine")   // the prebuilt game engine (engine.apk)
     val fonts = File(files, "s2a-fonts")     // the fonts the packaging embeds
 
     /** One build's workspace: the copied game source, the keys, the output. Never touched by an env rebuild. */
@@ -72,7 +73,6 @@ class AppPaths @Inject constructor(
     val python = File(rootfs, "usr/bin/python3.13")
     val bash = File(rootfs, "usr/bin/bash")
     val dotnet = File(tool, "toolchain/dotnet/dotnet")
-    val rewriter = File(tool, "s2a-rewrite")
     val nxUnpack = File(tool, "nx_unpack/nx_unpack")
     val interpPath = "${rootfs.absolutePath}/usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1"
 }

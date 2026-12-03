@@ -15,11 +15,11 @@
 #   tool/toolchain/dotnet/  the .NET runtime (nx_unpack runs on it; SDK 只留版本闸占位 sdk/<version>/dotnet.dll)
 #   tool/pylibs/            the pinned Python packages (capstone, lz4, numpy, Pillow, zstandard)
 #   tool/s2a/               the S2Arm source tree (pack/, runtime/, android/tools, ...; no compat/tree)
-#   tool/s2a-rewrite        the C rewriter (linux-arm64, prebuilt)
+#   tool/s2a/Binaries/Android/engine/    the prebuilt engine (engine.apk, identity.json, engine.json)
+#   tool/s2a/Binaries/Prepare/rewriter/  the C rewriter (linux-arm64, prebuilt) + the .source sidecar
 #   tool/nx_unpack/         nx_unpack publish dir (linux-arm64, framework-dependent)
 #   tool/bin/               zstd, xxd (the rootfs has neither; both run on the rootfs's libraries)
 #   tool/tools/             patch_interp.py, fix_globalization.py
-#   s2a-engine/             the prebuilt engine (engine.apk, identity.json, engine.json)
 #   s2a-fonts/              the shared fonts (*.bfttf)
 set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
@@ -44,9 +44,10 @@ for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-lin
 done
 
 work=$(mktemp -d /tmp/s2a-payload-build.XXXXXX)
-trap 'rm -rf "$work"' EXIT
+SIM=
+trap 'rm -rf "$work" ${SIM:+"$SIM"}' EXIT
 mkdir -p "$work/rootfs" "$work/tool/toolchain/dotnet" "$work/tool/pylibs" "$work/tool/s2a" \
-         "$work/tool/bin" "$work/tool/tools" "$work/s2a-engine" "$work/s2a-fonts"
+         "$work/tool/bin" "$work/tool/tools" "$work/s2a-fonts"
 
 echo ">> rootfs"
 tar xzf "$NX2A_CACHE/payload-arm64.tar.gz" -C "$work" rootfs-arm64.tar
@@ -461,6 +462,14 @@ for f in "$DOTNET_DIR/dotnet" "$DOTNET_DIR/host/fxr" "$DOTNET_DIR/shared/Microso
 done
 [[ ! -e $DOTNET_DIR/packs && ! -e $DOTNET_DIR/templates && ! -e $DOTNET_DIR/shared/Microsoft.AspNetCore.App ]] \
     || { echo "dotnet 裁剪未净: packs/templates/AspNetCore 仍在" >&2; exit 1; }
+# 版本闸对齐断言：占位 sdk 的版本必须等于上游 global.json 要的版本。compat 不在 archive 清单里，
+# git show 是唯一正源（不读工作区文件，不吃 checkout 状态）。上游 bump global.json 而载荷没跟上时
+# 在这里 fail 出包——不然占位闸静默漂移，到设备上出包才红。
+REQ_SDK=$(git -C "$S2ARM_REPO" show HEAD:compat/tree/global.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["sdk"]["version"])')
+[[ ${REQ_SDK} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "global.json 的 sdk.version 取不到或不像版本号: '${REQ_SDK}'" >&2; exit 1; }
+[[ -d $DOTNET_DIR/sdk/${REQ_SDK} && -e $DOTNET_DIR/sdk/${REQ_SDK}/dotnet.dll ]] \
+    || { echo "dotnet 占位闸与 global.json 漂移: 要 sdk/${REQ_SDK}，暂存树里是 [$(ls "$DOTNET_DIR/sdk" 2>/dev/null | tr '\n' ' ')]" >&2; exit 1; }
+echo "   dotnet 版本闸: global.json 要 ${REQ_SDK}，占位 sdk/${REQ_SDK} ✓"
 du -sm "$DOTNET_DIR" | awk '{print "   裁后 dotnet: "$1" MB"}'
 
 echo ">> python libs (aarch64 / cp313 wheels)"
@@ -506,7 +515,7 @@ s = open(p, encoding='utf-8').read()
 marker = "    'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',\n"
 add = ("    # the builder app's guest (no chroot): the rootfs python needs these to start at all\n"
        "    'LD_LIBRARY_PATH', 'PERL5LIB', 'PYTHONPATH', 'S2A_PY', 'S2A_PYTHON',\n"
-       "    'S2A_REWRITER_C', 'S2A_NX_UNPACK', 'S2A_ANDROID_ENGINE', 'S2A_MEM_TOTAL_GB', 'S2A_MEM_AVAIL_MB',\n"
+       "    'S2A_NX_UNPACK', 'S2A_ANDROID_ENGINE', 'S2A_MEM_TOTAL_GB', 'S2A_MEM_AVAIL_MB',\n"
        "    'S2A_ANDROID_DEBUG_BUILD',\n")
 assert marker in s, 'BUILD_ENV_ALLOWED marker not found'
 assert add not in s
@@ -515,10 +524,13 @@ print('patched BUILD_ENV_ALLOWED for the guest')
 PY
 
 echo ">> guest binaries + engine + fonts"
-cp "$PAYLOAD_BIN/s2a-rewrite" "$work/tool/s2a-rewrite"
+# the rewriter lives in the prebuilt-tools tree (upstream rewriter.py prebuilt_path():
+# S2A_PREBUILT_TOOLS/rewriter/s2a-rewrite + a .source sidecar with the source digest)
+mkdir -p "$work/tool/s2a/Binaries/Prepare/rewriter"
+cp "$PAYLOAD_BIN/s2a-rewrite" "$work/tool/s2a/Binaries/Prepare/rewriter/s2a-rewrite"
 cp -r "$PAYLOAD_BIN/nx_unpack" "$work/tool/nx_unpack"
 cp "$PAYLOAD_BIN/zstd" "$PAYLOAD_BIN/xxd" "$PAYLOAD_BIN/xz" "$PAYLOAD_BIN/shasum" "$work/tool/bin/"
-chmod 755 "$work/tool/bin/"* "$work/tool/s2a-rewrite" "$work/tool/nx_unpack/nx_unpack"
+chmod 755 "$work/tool/bin/"* "$work/tool/s2a/Binaries/Prepare/rewriter/s2a-rewrite" "$work/tool/nx_unpack/nx_unpack"
 # Digest::SHA for the rootfs perl (the nixport rootfs has no Digest::SHA; shasum needs it)
 mkdir -p "$work/tool/perl5/Digest" "$work/tool/perl5/auto/Digest/SHA"
 cp "$PAYLOAD_BIN/perl5/Digest/SHA.pm" "$work/tool/perl5/Digest/"
@@ -532,6 +544,53 @@ cp packaging/payload-tools/patch_interp.py packaging/payload-tools/fix_globaliza
 mkdir -p "$work/tool/s2a/Binaries/Prepare"
 rm -rf "$work/tool/s2a/Binaries/Prepare/Tzdata" "$work/tool/s2a/Binaries/Prepare/romfs"
 cp -R /tmp/s2a-prebuilt/Tzdata /tmp/s2a-prebuilt/romfs "$work/tool/s2a/Binaries/Prepare/"
+# the rewriter's .source sidecar must equal source_digest() over the STAGED runtime/rewriter sources
+# (rewriter.py bundled() refuses a stale binary). The digest is computed by the staged rewriter.py
+# itself — the single source of truth for the algorithm — then proven by bundled() actually hitting;
+# any drift fails the build here, not on the device.
+RW_DIR=$work/tool/s2a/Binaries/Prepare/rewriter
+python3 "$work/tool/s2a/pack/rewriter.py" source > "$RW_DIR/s2a-rewrite.source" \
+    || { echo "取不到 rewriter 源指纹（staged rewriter.py source 失败）" >&2; exit 1; }
+S2A_PREBUILT_TOOLS=$work/tool/s2a/Binaries/Prepare python3 - "$work/tool/s2a" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("s2a_pack_rewriter", root / "pack/rewriter.py")
+rw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rw)
+got = rw.bundled()
+want = (root / "Binaries/Prepare/rewriter/s2a-rewrite").resolve()
+assert got is not None, "rewriter bundled() 未命中（.source 指纹或位置不对）"
+assert got == want, f"rewriter bundled() 指错: {got} != {want}"
+print("   rewriter bundled() 自验通过:", got)
+PY
+# ...and it must STILL hit after the device's guest_fix pass: guest_fix rewrites shebangs in the tool
+# tree (skipping runtime/rewriter by contract) — simulate that pass on a copy of the staged tree and
+# re-prove bundled(). A regression here strands the rewriter on the device, not in this build.
+SIM=$(mktemp -d /tmp/s2a-guestfix-sim.XXXXXX)
+cp -a "$work/tool" "$SIM/tool"
+PYTHONDONTWRITEBYTECODE=1 python3 - "$work/rootfs" "$SIM/tool" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, "packaging/payload-tools")
+import guest_fix
+root, tool = Path(sys.argv[1]), Path(sys.argv[2])
+n = guest_fix.fix_shebangs(root, [tool / "s2a"], skip=(tool / "s2a" / "runtime" / "rewriter",))
+print(f"   guest_fix 模拟（tool/s2a）: {n} shebangs rewritten")
+PY
+S2A_PREBUILT_TOOLS=$SIM/tool/s2a/Binaries/Prepare python3 - "$SIM/tool/s2a" <<'PY'
+import importlib.util, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+spec = importlib.util.spec_from_file_location("s2a_pack_rewriter", root / "pack/rewriter.py")
+rw = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rw)
+got = rw.bundled()
+want = (root / "Binaries/Prepare/rewriter/s2a-rewrite").resolve()
+assert got is not None and got == want, f"guest_fix 后 rewriter bundled() 失配: {got}"
+print("   guest_fix 后 rewriter bundled() 仍命中 ✓")
+PY
+rm -rf "$SIM"
 # engine.json for engine_snap(): the git-object keys, computed here with the Mac's git (the payload has no .git)
 STAGE_KEYS=$(
     cd "$S2ARM_REPO"
@@ -559,14 +618,15 @@ print(json.dumps({
     "stageFilesKeys": sfk,
 }, indent=2))
 PY
-mkdir -p "$work/s2a-engine"
-cp "$S2A_ENGINE/engine.apk" "$S2A_ENGINE/identity.json" "$S2A_ENGINE/engine.json" "$work/s2a-engine/"
+mkdir -p "$work/tool/s2a/Binaries/Android/engine"
+cp "$S2A_ENGINE/engine.apk" "$S2A_ENGINE/identity.json" "$S2A_ENGINE/engine.json" \
+   "$work/tool/s2a/Binaries/Android/engine/"
 cp "$S2A_FONTS"/*.bfttf "$work/s2a-fonts/"
 
 echo ">> payload.pkg"
 mkdir -p "$ASSETS"
 rm -f "$ASSETS/payload.pkg"
-COPYFILE_DISABLE=1 tar czf "$ASSETS/payload.pkg" -C "$work" rootfs tool s2a-engine s2a-fonts
+COPYFILE_DISABLE=1 tar czf "$ASSETS/payload.pkg" -C "$work" rootfs tool s2a-fonts
 shasum -a 256 "$ASSETS/payload.pkg" | awk '{print $1}' > "$ASSETS/payload-stamp"
 bytes=$(du -sk "$work" | awk '{print $1 * 1024}')
 printf '{"payload_bytes": %s}\n' "$bytes" > "$ASSETS/manifest.json"
