@@ -75,7 +75,8 @@ s = open(p, encoding='utf-8').read()
 marker = "    'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',\n"
 add = ("    # the builder app's guest (no chroot): the rootfs python needs these to start at all\n"
        "    'LD_LIBRARY_PATH', 'PERL5LIB', 'PYTHONPATH', 'S2A_PY', 'S2A_PYTHON',\n"
-       "    'S2A_REWRITER_C', 'S2A_NX_UNPACK', 'S2A_ANDROID_ENGINE', 'S2A_MEM_TOTAL_GB', 'S2A_MEM_AVAIL_MB',\n")
+       "    'S2A_REWRITER_C', 'S2A_NX_UNPACK', 'S2A_ANDROID_ENGINE', 'S2A_MEM_TOTAL_GB', 'S2A_MEM_AVAIL_MB',\n"
+       "    'S2A_ANDROID_DEBUG_BUILD',\n")
 assert marker in s, 'BUILD_ENV_ALLOWED marker not found'
 assert add not in s
 open(p, 'w', encoding='utf-8').write(s.replace(marker, add + marker, 1))
