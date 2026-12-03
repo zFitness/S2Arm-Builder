@@ -25,8 +25,8 @@ set -euo pipefail
 cd -- "$(dirname -- "$0")/.."
 ROOT=$PWD
 
-NX2A_CACHE=${NX2A_CACHE:-/Users/zhengmiao/mygitworks/nx2android/packaging/android-apk/.cache}
-S2ARM_REPO=${S2ARM_REPO:-/Users/zhengmiao/mygitworks/S2Arm}
+NX2A_CACHE=${NX2A_CACHE:-${HOME}/mygitworks/nx2android/packaging/android-apk/.cache}
+S2ARM_REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
 S2A_ENGINE=${S2A_ENGINE:-/tmp/s2a-engine}
 S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
