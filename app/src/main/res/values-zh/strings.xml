@@ -710,7 +710,7 @@
     <string name="lib_deleted">已删除</string>
     <string name="lib_delete_failed">存档没有删除成功：%1$s</string>
     <string name="picker_no_files">这里没有文件</string>
-    <string name="picker_no_game_files">没有符合后缀的游戏文件</string>
+    <string name="picker_no_game_files">没有可认的游戏文件或导出目录</string>
     <string name="picker_pick_file">选定此文件</string>
     <string name="picker_pick_folder">选定此文件夹</string>
     <string name="picker_up">上一级</string>

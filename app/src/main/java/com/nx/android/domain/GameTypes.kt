@@ -3,8 +3,20 @@ package com.nx.android.domain
 import org.json.JSONObject
 import java.io.File
 
-/** porter 接受的游戏文件后缀（白名单，小写、不带点） */
-val GAME_FILE_EXTENSIONS = setOf("nsp", "xci", "nsz", "xcz")
+/** 游戏源文件的后缀（选择器白名单，小写、不带点）：前四种走 porter，nup 是 Switch 2 的容器 */
+val GAME_FILE_EXTENSIONS = setOf("nsp", "xci", "nsz", "xcz", "nup")
+
+/** Switch 2 导出目录：本目录或下一层有 base/exefs/main.npdm（同上游 oneclick.sh 的 NS2D 判定） */
+fun isSwitch2ExportDir(dir: File): Boolean =
+    (listOf(dir) + dir.listFiles()?.filter { it.isDirectory }.orEmpty())
+        .any { File(it, "base/exefs/main.npdm").isFile }
+
+/** Switch 2 的源：NUP 容器文件（大小写不限），或主机导出目录。管线不读密钥，porter 的 inspect 也不适用 */
+fun isSwitch2Source(f: File): Boolean =
+    f.isDirectory && isSwitch2ExportDir(f) || f.isFile && f.name.endsWith(".nup", ignoreCase = true)
+
+/** 这个源要不要 prod.keys：Switch 2 的源不要（上游 oneclick 对 NUP / 导出目录的放行口径） */
+fun keysRequired(f: File): Boolean = !isSwitch2Source(f)
 
 /** A game card's status, and the port options a game carries — pure vocabulary, shared by the layers */
 enum class GameStatus {

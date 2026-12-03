@@ -17,6 +17,7 @@ import com.nx.android.domain.BuildOptions
 import com.nx.android.domain.GameConfig
 import com.nx.android.domain.GameInfo
 import com.nx.android.domain.GameInspector
+import com.nx.android.domain.isSwitch2Source
 import com.nx.android.data.PrefsStore
 import com.nx.android.data.porting.BuildSessionRepository
 import androidx.compose.runtime.mutableStateOf
@@ -178,7 +179,13 @@ class BuildsViewModel @Inject constructor(
         preparedConfigWasMissing = savedConfigMissing
         preparing = file != null
         library.buildsTarget = file
-        if (file == null) gameInfo.clear() else gameInfo.read(file, prefs.keys)
+        when {
+            file == null -> gameInfo.clear()
+            // Switch 2 的源（.nup / 导出目录）没有 porter inspect 可用（payload 里没有 porter.phone_cli，
+            // 对它们 inspect 注定失败）：跳过读取，身份走文件名里的 [标题号]；构建核心列表随之清空
+            isSwitch2Source(file) -> { gameInfo.clear(); loadBuildCores("") }
+            else -> gameInfo.read(file, prefs.keys)
+        }
     }
 
     fun buildStarted() { preparing = false }

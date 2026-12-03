@@ -711,7 +711,7 @@
     <string name="lib_deleted">Deleted</string>
     <string name="lib_delete_failed">The save data could not be deleted: %1$s</string>
     <string name="picker_no_files">There are no files here</string>
-    <string name="picker_no_game_files">No game files with a known extension</string>
+    <string name="picker_no_game_files">No recognizable game files or export folders here</string>
     <string name="picker_pick_file">Pick this file</string>
     <string name="picker_pick_folder">Pick this folder</string>
     <string name="picker_up">Up</string>

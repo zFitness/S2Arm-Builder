@@ -106,7 +106,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
             viewModel?.setBuildTarget(src) ?: run { lib.buildsTarget = src }
             onGoBuilds()
         } else {
-            onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+            onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
                 locale.str(R.string.builds_choose_game_file),
                 onPicked = { f ->
                     if (LibraryLogic.sourceMatchesTitle(f.name, card.titleId)) {
@@ -156,7 +156,7 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
         },
         onEmptyBuild = {
             // 空态引导（spec：发起首个构建）：选游戏源 → 构建页
-            onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+            onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
                 locale.str(R.string.builds_choose_game_file),
                 onPicked = { f ->
                     viewModel?.setBuildTarget(f) ?: run { lib.buildsTarget = f }

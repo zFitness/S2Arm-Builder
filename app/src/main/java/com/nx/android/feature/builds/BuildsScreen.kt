@@ -73,6 +73,7 @@ import com.nx.android.domain.GameRead
 import com.nx.android.domain.GameStatus
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.Ported
+import com.nx.android.domain.keysRequired
 import com.nx.android.app.AppActions
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.components.CapsuleButton
@@ -215,7 +216,7 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, uiState:
                     // The main action and the secondary one: picking the file is what this page is for, the list is there to be read
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CapsuleButton(stringResource(R.string.builds_choose_game_file), onClick = {
-                            onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+                            onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
                                 locale.str(R.string.builds_choose_game_file), onPicked = { viewModel.setTarget(it) }))
                         }, modifier = Modifier.weight(1f))
                         QuietButton(stringResource(R.string.builds_game_list), onClick = onOpenGameList)
@@ -417,7 +418,9 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
     // 配置默认展开：选中游戏后玩家一眼看到当前选项
     var configOpen by remember(f.absolutePath) { mutableStateOf(true) }
     val storageOk = actions.storageOk()
-    val canStart = f.isFile && f.canRead() && envReady && storageOk && !port.running && keys.isNotBlank() && status != GameStatus.PORTING
+    // 源可以是文件，也可以是 Switch 2 导出目录；keys 只在这类源需要时才拦（Switch 2 的源免 keys）
+    val canStart = (f.isFile || f.isDirectory) && f.canRead() && envReady && storageOk && !port.running &&
+        (!keysRequired(f) || keys.isNotBlank()) && status != GameStatus.PORTING
     val info = viewModel.gameInfo.info
 
     // 几张卡，一件事一张：目标（是哪个游戏、文件在哪）· 构建包（用哪份代码构建）· 识别到的文件 · 构建选项
@@ -437,7 +440,7 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
                     modifier = Modifier.weight(1f).clickable { actions.onToast(f.absolutePath) },
                 )
                 QuietButton(stringResource(R.string.builds_change), onClick = {
-                    onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS,
+                    onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS,
                         File("/storage"), locale.str(R.string.builds_choose_game_file),
                         onPicked = { nf ->
                             if (sourceMatchesTarget(f, nf)) viewModel.setTarget(nf)
@@ -580,8 +583,8 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
                     when {
                         !envReady -> stringResource(R.string.builds_need_env)
                         !storageOk -> stringResource(R.string.builds_need_storage)
-                        keys.isBlank() -> stringResource(R.string.builds_need_keys)
-                        !f.isFile -> stringResource(R.string.builds_source_missing)
+                        keysRequired(f) && keys.isBlank() -> stringResource(R.string.builds_need_keys)
+                        !f.isFile && !f.isDirectory -> stringResource(R.string.builds_source_missing)
                         !f.canRead() -> stringResource(R.string.builds_needs_storage)
                         port.running -> stringResource(R.string.builds_one_at_a_time, File(port.gameFile).name)
                         else -> ""

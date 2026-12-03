@@ -715,7 +715,7 @@ fun MainScreen(
                         tab = Tab.BUILDS.ordinal
                     } else {
                         // 源文件不在了：请玩家重新选一个（和详情抽屉里的「构建」一样）
-                        onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+                        onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
                             locale.str(R.string.builds_choose_game_file),
                             onPicked = { f ->
                                 buildsViewModel.setTarget(f)

@@ -48,10 +48,11 @@ import com.nx.android.R
 import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.components.QuietButton
 import com.nx.android.core.ui.theme.NxPalette
+import com.nx.android.domain.isSwitch2Source
 import java.io.File
 
-/** 选择模式：选一个文件，或选一个目录 */
-enum class PickerMode { FILE, DIR }
+/** 选择模式：选一个文件、选一个目录，或选一个游戏源（后缀匹配的文件，或 Switch 2 导出目录） */
+enum class PickerMode { FILE, DIR, GAME_SOURCE }
 
 /** 一次文件/目录选择请求：模式、后缀白名单、起始目录、标题与结果回调 */
 data class PickerRequest(
@@ -89,7 +90,13 @@ fun FilePickerScreen(req: PickerRequest, volumes: List<Pair<String, File>>,
         current.path == it.second.path || current.path.startsWith(it.second.path + "/")
     }
     val atVolumeRoot = currentVolume != null && current.path == currentVolume.second.path
-    val canConfirm = if (req.mode == PickerMode.FILE) !currentIsDir else currentIsDir
+    val canConfirm = when (req.mode) {
+        PickerMode.FILE -> !currentIsDir
+        PickerMode.DIR -> currentIsDir
+        // 游戏源：后缀匹配的文件，或已浏览进去的 Switch 2 导出目录
+        PickerMode.GAME_SOURCE ->
+            if (currentIsDir) isSwitch2Source(current) else matchesExtension(current.name, req.extensions)
+    }
     val canGoUp = !atVolumeRoot
 
     BackHandler { onCancel() }
@@ -128,7 +135,15 @@ fun FilePickerScreen(req: PickerRequest, volumes: List<Pair<String, File>>,
             Spacer(Modifier.weight(1f))
             QuietButton(stringResource(R.string.common_cancel), onClick = onCancel, modifier = Modifier.heightIn(min = 48.dp))
             CapsuleButton(
-                if (req.mode == PickerMode.FILE) stringResource(R.string.picker_pick_file) else stringResource(R.string.picker_pick_folder),
+                stringResource(
+                    // 游戏源的确认文案跟着当前选中走：是目录就是「选定此文件夹」，是文件就是「选定此文件」
+                    when (req.mode) {
+                        PickerMode.DIR -> R.string.picker_pick_folder
+                        PickerMode.FILE -> R.string.picker_pick_file
+                        PickerMode.GAME_SOURCE ->
+                            if (currentIsDir) R.string.picker_pick_folder else R.string.picker_pick_file
+                    }
+                ),
                 onClick = { onPicked(current) },
                 enabled = canConfirm,
                 modifier = Modifier.heightIn(min = 48.dp),
@@ -253,6 +268,9 @@ private fun pickerIcon(directory: Boolean): ImageVector =
  * directory listing shows its files too, so the user sees what is in the folder they
  * are about to choose. Folders come first, then the files, and the dot-prefixed ones
  * last.
+ *
+ * GAME_SOURCE 对文件与 FILE 一样（后缀匹配的才摆出来）：导出目录靠「进得去」来选，
+ * 不匹配的文件摆出来也选不了，不如不摆。
  */
 private fun buildEntries(
     children: List<File>,
@@ -263,10 +281,9 @@ private fun buildEntries(
         val isDirectory = f.isDirectory
         when {
             isDirectory -> PickerEntry(f, true, actionable = true)
-            mode == PickerMode.FILE && matchesExtension(f.name, extensions) ->
-                PickerEntry(f, false, actionable = true)
-            mode == PickerMode.FILE -> null
-            else -> PickerEntry(f, false, actionable = false)
+            mode == PickerMode.DIR -> PickerEntry(f, false, actionable = false)
+            matchesExtension(f.name, extensions) -> PickerEntry(f, false, actionable = true)
+            else -> null
         }
     }
     return entries.sortedWith(

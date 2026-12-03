@@ -413,7 +413,7 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
             onClose()
             onGoBuilds()
         } else {
-            onRequest(PickerRequest(PickerMode.FILE, GAME_FILE_EXTENSIONS, File("/storage"),
+            onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
                 locale.str(R.string.builds_choose_game_file),
                 onPicked = { f ->
                     if (LibraryLogic.sourceMatchesTitle(f.name, e.titleId)) {

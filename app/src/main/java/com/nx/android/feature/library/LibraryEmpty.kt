@@ -159,8 +159,8 @@ private fun EmptyCard(size: Dp, tilt: Float, alpha: Float) {
     )
 }
 
-/** 空态里的格式徽章：文件后缀是技术记号，两种语言里都是这四个 */
-internal val EMPTY_FORMATS = listOf("NSP", "XCI", "NSZ", "XCZ")
+/** 空态里的格式徽章：文件后缀是技术记号，两种语言里都是这几个 */
+internal val EMPTY_FORMATS = listOf("NSP", "XCI", "NSZ", "XCZ", "NUP")
 
 /**
  * 空态的文案：一句话、支持的格式。
