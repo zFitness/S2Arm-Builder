@@ -60,14 +60,9 @@ echo ">> dotnet: $DOTNET / ref: $REF"
 # ---- ① dsh_vklib publish (framework-dependent, linux-arm64) ---------------------------------
 # -m:1：并行 publish 下 ref 程序集重生成与依赖工程编译有窗口竞态（实测 CS0006: Metadata file
 #   'obj/Release/net10.0/ref/Ryujinx.Common.dll' could not be found）；工程图很小，串行换确定性。
-# EXTRA_PUB（S2A_VKLIB_PUB_FLAGS）：缺省空 = 与真机闭环轮逐字节同配方（RID publish 出 aarch64
-#   R2R dll，Mac 本机宿主能跑）。异架构宿主（CI x64）跑不了最后那道 dll --fp 对拍——CI 传
-#   -p:PublishReadyToRun=false 出纯 IL dll（guest 走 AppHost + 载荷 arm64 运行时，不受影响；
-#   VkFp.V 本就是源码指纹，.vkfpv 对拍不变）。
-EXTRA_PUB=${S2A_VKLIB_PUB_FLAGS:-}
 rm -rf "$OUT/publish" "$OUT/dsx" && mkdir -p "$OUT/publish"
 env "${DN_ENV[@]}" "$DOTNET" publish "$SRC/graphics/tools/direct/vklib/S2A.DshVkLib.csproj" \
-    -c Release -r linux-arm64 --no-self-contained -m:1 -o "$OUT/publish" -nologo -v q $EXTRA_PUB \
+    -c Release -r linux-arm64 --no-self-contained -m:1 -o "$OUT/publish" -nologo -v q \
     || { echo "dsh_vklib publish 失败" >&2; exit 1; }
 for f in dsh_vklib dsh_vklib.dll dsh_vklib.runtimeconfig.json dsh_vklib.deps.json; do
     [[ -e $OUT/publish/$f ]] || { echo "publish 缺 $f" >&2; exit 1; }
@@ -190,9 +185,18 @@ print(f"   prebuilt() -> {pb[0]}\n   fp() -> {got}（读 .vkfpv，不碰 dotnet�
 PY
 
 # bundle_engine 同口径对拍（launchers/macos/bundle_engine.py 436-449）：
-#   vk_want = sha256("vkfp 1\0" + VkFp.V + "\0" + Xfp)[:16]；宿主 dotnet 跑同一份 dll --fp，必须相等
+#   vk_want = sha256("vkfp 1\0" + VkFp.V + "\0" + Xfp)[:16]；宿主 dotnet 跑同一份 dll --fp，必须相等。
+#   RID publish 的入口 dll 带目标架构标（本地复现实证：-p:PublishReadyToRun=false 也压不掉，
+#   file 出 PE32+ Aarch64），异架构宿主（CI x64）加载即 FileLoadException——对拍用同一份源码的
+#   免 RID publish（AnyCPU IL，独立 throwaway 目录，不进载荷）在宿主跑同一道 --fp；出包产物
+#   照旧 RID 配方，Mac 缺省路径字节不变。身份锚不靠这一步：.vkfpv/.src_digest 都是源码指纹。
 WANT=$(python3 -c "import hashlib,sys; print(hashlib.sha256(('vkfp 1\0'+sys.argv[1]+'\0'+sys.argv[2]).encode()).hexdigest()[:16])" "$D" "$X")
-GOT=$(cd "$STAGE" && env "${DN_ENV[@]}" "$DOTNET" dsh_vklib.dll --fp)
+CHECK=$(mktemp -d "$OUT/hostcheck.XXXXXX")
+env "${DN_ENV[@]}" "$DOTNET" publish "$SRC/graphics/tools/direct/vklib/S2A.DshVkLib.csproj" \
+    -c Release --no-self-contained -m:1 -o "$CHECK" -nologo -v q \
+    || { echo "dsh_vklib hostcheck publish 失败" >&2; exit 1; }
+GOT=$(cd "$CHECK" && env "${DN_ENV[@]}" "$DOTNET" dsh_vklib.dll --fp)
+rm -rf "$CHECK"
 [[ $GOT =~ ^[0-9a-f]{16}$ ]] || { echo "宿主 dotnet 跑 dsh_vklib.dll --fp 失败: '$GOT'" >&2; exit 1; }
 [[ $GOT == "$WANT" ]] || { echo "内置件自报指纹 $GOT != 源码合算 $WANT（bundle_engine 口径）" >&2; exit 1; }
 echo "   dsh_vklib --fp -> $GOT = vk_want ✓"

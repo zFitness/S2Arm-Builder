@@ -278,8 +278,6 @@ jobs:
           S2ARM_REPO: ${{ github.workspace }}/s2arm
           S2A_DSX_SYSROOT: /tmp/s2a-sysroot
           S2A_DSX_CLANG: /usr/bin
-          # x64 宿主跑不了 aarch64 R2R dll 的 --fp 对拍：出纯 IL dll（Mac 缺省配方不变，见脚本注释）
-          S2A_VKLIB_PUB_FLAGS: -p:PublishReadyToRun=false
         run: bash packaging/prebuilt_vklib.sh
 
       # 抽取宿主（Oodle 款）：同款 runner 适配（/usr/bin clang + nixport sysroot）；
