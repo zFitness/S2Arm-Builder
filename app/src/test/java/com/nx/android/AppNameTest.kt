@@ -36,8 +36,9 @@ class AppNameTest {
 
     @Test
     fun theAppHasOneName() {
-        // s2a-builder 的身份（port-nx2a-app-shell）：桌面名是「S2A 构建」，仍只有这一处说名字
-        assertEquals("S2A 构建", string(res("values/strings.xml"), "app_name"))
+        // s2a-builder 的身份（port-nx2a-app-shell；rebrand-s2arm-builder 改名）：桌面名是
+        // 「S2Arm Builder」，仍只有这一处说名字
+        assertEquals("S2Arm Builder", string(res("values/strings.xml"), "app_name"))
     }
 
     @Test

@@ -21,7 +21,6 @@ import com.nx.android.app.GameShortcuts
 import com.nx.android.appstate.LibraryOperationCoordinator
 import com.nx.android.appstate.UpdateState
 import com.nx.android.appstate.porting.PortCompletionCoordinator
-import com.nx.android.data.firmware.FirmwareRepository
 import com.nx.android.domain.environment.EnvironmentSetup
 import dagger.hilt.android.AndroidEntryPoint
 import com.nx.android.domain.porting.PortPhase
@@ -56,6 +55,7 @@ import com.nx.android.core.storage.AppPaths
 import androidx.core.content.FileProvider
 import com.nx.android.data.library.LibraryFileScanner
 import com.nx.android.domain.GameIdentity
+import com.nx.android.domain.BuildSpaceRule
 import com.nx.android.domain.LaunchDecision
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.Ported
@@ -115,7 +115,6 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var paths: AppPaths
     @Inject lateinit var onboarding: OnboardingState
     @Inject lateinit var environmentSetup: EnvironmentSetup
-    @Inject lateinit var firmwareRepo: FirmwareRepository
     @Inject lateinit var envCheck: EnvCheckState
     @Inject lateinit var envBuild: EnvBuildState
     @Inject lateinit var keysStore: com.nx.android.data.KeysStore
@@ -163,8 +162,8 @@ class MainActivity : ComponentActivity() {
             toast(locale.str(R.string.play_universal_guide))
             buildToPlay.guideUniversal()
         }
-        GamepadScan.start(this)   // 顶栏的手柄入口要知道有几只手柄接着
-        launchTab = intent?.getIntExtra(EXTRA_TAB, 0) ?: 0
+        GamepadScan.start(this)   // 顶栏的手柄入口要知道有几只手柄接着（手柄导航已随三页壳移除，Q8：底层 dormant）
+        launchTab = intent?.getIntExtra(EXTRA_TAB, 0) ?: 0   // 0 = 构建页（Tab.BUILDS.ordinal，三页壳后默认落地）
         launchBuildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty()
         // 已存 keys（含 R0 时代的拷贝）先认下：引导与顶栏读到的就是这一份，不再问
         keysStore.adopt()
@@ -206,7 +205,7 @@ class MainActivity : ComponentActivity() {
             envCheck.refresh()
         },
         onClearKeys = { keysStore.clear(); envCheck.refresh() },
-        onStartPort = { file, cfg ->
+        onStartPort = { file ->
             // 没有「所有文件访问」权限就读不到游戏文件（重装 App 后会掉）：移植会死在半个 Python 栈里，先说清楚
             if (port.running) {
                 toast(locale.str(R.string.runtime_busy))
@@ -217,12 +216,19 @@ class MainActivity : ComponentActivity() {
                     toast(locale.str(R.string.play_universal_guide))
                     buildToPlay.guideUniversal()
                 }
-                // 落位跟着这个游戏的数据包走：它在可移动卡上，新包就建在那儿（内部存储的那份不动）
-                val packDir = library.packDirOf(file)?.absolutePath
-                PortService.start(this, file.absolutePath, prefs.keys,
-                                  cfg.touch, cfg.fps60, cfg.experimental, cfg.aliasHeadroom,
-                                  cfg.sharedFont, firmwareRepo.folder ?: "", cfg.mtReplay, packDir, cfg.lowMem,
-                                  cfg.buildCore)
+                // 空间预检（portrait-three-page-shell S1，不拦构建）：预留 = 2×镜像估算 + 1 GB，
+                // 镜像估算取源文件大小（.img 与游戏本体同量级，maliao1 实测 1.3 GB → 1.29 GB）。
+                // 不够给一句话（游戏装在外部存储、工作区在内部，取两者较小的那个判断），构建照发。
+                val estimate = if (file.isFile) file.length() else 0L
+                if (estimate > 0) {
+                    val free = freeBytesForBuild()
+                    if (BuildSpaceRule.isTight(free, estimate)) {
+                        toast(locale.str(R.string.builds_space_tight,
+                            formatGB(estimate), formatGB(BuildSpaceRule.neededBytes(estimate)), formatGB(free)))
+                    }
+                }
+                // 落位跟着这个游戏的数据包走：交付步自己按包定位（两件套组装桥的既有口径）
+                PortService.start(this, file.absolutePath, prefs.keys)
             } else {
                 toast(locale.str(R.string.builds_needs_storage)); askStorage()
             }
@@ -253,19 +259,13 @@ class MainActivity : ComponentActivity() {
         autoInstall = { prefs.bool(PrefsStore.AUTO_INSTALL, true) },
         onSetAutoInstall = { on -> prefs.put(PrefsStore.AUTO_INSTALL, on) },
         autoInstallOf = { titleId -> buildToPlay.stateFor(titleId) },
+        // 通用 App 的安装态与更新入口（portrait-three-page-shell S2）：设置的环境分区与引导步
+        // 共用这一个判定；更新 = 覆盖装（不丢数据），走同一条安装链
+        universalState = { gameApps.universalState() },
+        onInstallUniversal = { buildToPlay.guideUniversal() },
+        universalChain = { buildToPlay.stateFor(com.nx.android.data.GameAppLauncher.UNIVERSAL_PACKAGE) },
         version = { versionName() },
         keys = { prefs.keys },
-        // 固件：整机级的一份，导入 zip 解到 App 的私有目录（可选项）
-        // 名字取自 envCheck 那份状态：导入或清除之后，这一行立刻跟着变（普通读 prefs 不会刷新界面）
-        firmware = { envCheck.firmwareName },
-        onImportFirmware = { zip -> importFirmware(zip) },
-        // 游戏档案：玩家导入的档案包（App 不带档案），导入的是 App 私有目录里的那一份
-        onImportProfiles = { zip -> importProfiles(zip) },
-        onClearFirmware = {
-            firmwareRepo.clear()
-            envCheck.refresh()   // the chip's colour follows it at once
-            toast(locale.str(R.string.fw_cleared))
-        },
         // 文件管理器能不能看见 App 的私有目录（运行时、存档、日志）。文档提供器自己读这份设置。
         fileProvider = { prefs.bool(PrefsStore.FILE_PROVIDER, true) },
         onSetFileProvider = { on -> prefs.put(PrefsStore.FILE_PROVIDER, on) },
@@ -337,37 +337,6 @@ class MainActivity : ComponentActivity() {
                 toast(locale.str(R.string.play_apk_unreadable, r.detail))
             is com.nx.android.domain.PlayResult.Failed ->
                 toast(locale.str(R.string.play_failed, r.detail))
-        }
-    }
-
-    /**
-     * 导入固件包：解压到 App 的私有目录（后台线程，340 MB 的包要十几秒）。
-     * 解的是模拟器那种固件包（zip 根下一堆 .nca）；解压后的那份就是移植器要的「系统内容文件夹」。
-     */
-    private fun importFirmware(zip: File) {
-        if (!zip.isFile) { toast(locale.str(R.string.fw_import_failed, zip.name)); return }
-        lifecycleScope.launch {
-            val n = withContext(Dispatchers.IO) {
-                runCatching { firmwareRepo.unpack(zip) }
-            }
-            n.onSuccess { toast(locale.str(R.string.fw_imported, zip.name, it)); envCheck.refresh() }   // the chip's colour follows it at once
-                .onFailure { toast(locale.str(R.string.fw_import_failed, zip.name)) }
-        }
-    }
-
-
-
-
-
-    /**
-     * 导入游戏档案包：App 不带档案（几百 MB 的着色器表），玩家导入一份，移植器在自己的目录里找到它们。
-     * 导入是移植器做的（它知道档案包的格式），App 只把包放进自己的目录（客机进程看不见手机的存储）。
-     */    private fun importProfiles(zip: File) {
-        if (!zip.isFile) { toast(locale.str(R.string.profiles_import_failed, zip.name)); return }
-        envCheck.importProfiles(zip) { ok, message ->
-            if (ok) toast(locale.str(R.string.profiles_imported_toast, envCheck.profilesCount))
-            else toast(locale.str(R.string.profiles_import_failed, message.ifBlank { zip.name }))
-            envCheck.refresh()
         }
     }
 
@@ -652,6 +621,25 @@ class MainActivity : ComponentActivity() {
     fun versionName(): String = AppVersion.of(this).ifEmpty { "?" }
 
     fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    /**
+     * 空间预检读的「剩余」：游戏源与产物在外部存储，构建工作区在内部——两头都要够，
+     * 预检按较小的那个说话（portrait-three-page-shell S1）。
+     */
+    private fun freeBytesForBuild(): Long = try {
+        val ext = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes
+        val internal = android.os.StatFs(filesDir.path).availableBytes
+        minOf(ext, internal)
+    } catch (e: Exception) {
+        Long.MAX_VALUE   // 读不到就当充裕：预检是提示不是闸门，不因读数失败拦构建
+    }
+
+    /** 人话的字节数：GB 一位小数，不到 1 GB 给 MB */
+    private fun formatGB(bytes: Long): String {
+        val gb = bytes / (1024.0 * 1024 * 1024)
+        return if (gb >= 1.0) String.format(java.util.Locale.getDefault(), "%.1f GB", gb)
+        else "${bytes / (1024 * 1024)} MB"
+    }
 
     /**
      * The log bundle's folder in the cache: the FileProvider serves it (res/xml/file_paths.xml), and the

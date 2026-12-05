@@ -7,8 +7,6 @@ import com.nx.android.data.library.GameProfile
 import com.nx.android.data.library.LibrarySnapshot
 import com.nx.android.data.library.ProfileReader
 import com.nx.android.domain.GameCleanup
-import com.nx.android.domain.GameConfig
-import com.nx.android.domain.library.GameConfigRepository
 import com.nx.android.domain.library.GameLibraryRepository
 import com.nx.android.domain.BuildFact
 import com.nx.android.domain.GameEntry
@@ -53,7 +51,6 @@ import javax.inject.Singleton
 @Singleton
 class LibraryState @Inject constructor(private val port: PortState,
                    private val libraryRepository: GameLibraryRepository,
-                   private val configRepository: GameConfigRepository,
                    private val operations: LibraryOperationCoordinator,
                    private val profiles: ProfileReader,
                    private val snapshot: LibrarySnapshot,
@@ -96,8 +93,6 @@ class LibraryState @Inject constructor(private val port: PortState,
         executor = scanExecutor,
         scan = {
             libraryRepository.scan().also { result ->
-                runCatching { configRepository.migrateLegacyConfigs(result) }
-                    .onFailure { AppLog.line("Library config migration failed: ${it.message}") }
                 // the snapshot the assistant and the phone's tools read: the whole list, not ten of them
                 runCatching { snapshot.write(result) { statusOf(it) } }
                     .onFailure { AppLog.line("Library snapshot failed: ${it.message}") }
@@ -275,12 +270,10 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 通用 App 在不在（全局一态）：详情页 / 库页「玩」按它分流（装了拉起，没装给安装引导） */
     fun universalReady(): Boolean = gameApps.universalReady()
 
-    /** 一个构建成功了：源文件按 titleId 记（交付回执给 titleId；旧 noteDone 读数据包目录，两件套契约没有它），
-     *  并把源文件上的旧配置迁到 titleId 名下（按 title 记的配置） */
+    /** 一个构建成功了：源文件按 titleId 记（交付回执给 titleId；旧 noteDone 读数据包目录，两件套契约没有它） */
     fun noteSourceOf(titleId: String, source: String) {
         if (titleId.isEmpty() || source.isEmpty()) return
         libraryRepository.rememberSource(titleId, source)
-        configRepository.migrateSourceConfig(source, titleId)
         rescan()
     }
 
@@ -299,18 +292,6 @@ class LibraryState @Inject constructor(private val port: PortState,
         libraryRepository.rememberSource(tid, source)
         rescan()
     }
-
-    /** The port options a game carries: its own, or the old app's globals as the defaults */
-    fun configOf(e: GameEntry): GameConfig = configRepository.forTitle(e.titleId)
-
-    /** 构建页拿的是源文件：按它找到那张卡的配置 */
-    fun configOf(f: File): GameConfig = configRepository.forSource(entryOf(f)?.sourcePath ?: f.absolutePath,
-        entryOf(f)?.titleId)
-
-    fun setConfig(e: GameEntry, c: GameConfig) = configRepository.set(e.titleId, null, c)
-
-    /** 构建页拿的是源文件：还没构建过的按路径记，构建过的是那张卡的（按 title ID） */
-    fun setConfig(f: File, c: GameConfig) = configRepository.set(entryOf(f)?.titleId, f.absolutePath, c)
 
     /** 库的列表（按名字排序） */
     fun visible(): List<GameEntry> = games

@@ -137,7 +137,9 @@ class BuildToPlayCoordinator @Inject constructor(
 
     /**
      * 安装通道（静默 → 系统安装器回退）：装成了调 [onDone]（毫秒）；两条路都断（或玩家取消 /
-     * 超时）挂 Failed。返回 false = 链没走到装机完成。
+     * 超时）挂 Failed。返回 false = 链没走到装机完成。装成的瞬间把载荷 APK 的 sha256 记进
+     * prefs（portrait-three-page-shell S2 的安装指纹）：之后载荷换了新引擎，设置页与引导步
+     * 按它比对出「运行时有新版」。
      */
     private fun installOnce(key: String, onDone: (Long) -> Unit): Boolean {
         val apk = gameApps.universalApk()
@@ -150,8 +152,13 @@ class BuildToPlayCoordinator @Inject constructor(
         AppLog.line("自动链：装通用 App（$key 的安装引导）")
         val started = System.currentTimeMillis()
         val firedAt = System.currentTimeMillis()
+        val rememberSha: () -> Unit = {
+            val sha = gameApps.payloadApkSha256()
+            if (sha != null) prefs.put(PrefsStore.UNIVERSAL_SHA, sha)
+        }
         when (val result = installer.install(apk)) {
             is SilentApkInstaller.Result.Success -> {
+                rememberSha()
                 onDone(System.currentTimeMillis() - started)
                 library.rescan()
                 return true
@@ -161,7 +168,7 @@ class BuildToPlayCoordinator @Inject constructor(
                     .also { AppLog.line("[RED] 自动链：pm 失败（${result.reason}）") }
                     .let { return false }
             is SilentApkInstaller.Result.Unavailable ->
-                return fallbackToSystemInstaller(key, apk, result.reason, started, firedAt, onDone)
+                return fallbackToSystemInstaller(key, apk, result.reason, started, firedAt, onDone, rememberSha)
         }
     }
 
@@ -170,7 +177,8 @@ class BuildToPlayCoordinator @Inject constructor(
      * 后台轮询装机结果（lastUpdateTime 在弹出之后刷新 = 真装上了；取消 / 放太久就如实说）。
      */
     private fun fallbackToSystemInstaller(
-        key: String, apk: File, reason: String, started: Long, firedAt: Long, onDone: (Long) -> Unit,
+        key: String, apk: File, reason: String, started: Long, firedAt: Long,
+        onDone: (Long) -> Unit, rememberSha: () -> Unit,
     ): Boolean {
         AppLog.line("自动链：静默通道不可用（$reason）→ 回退系统安装器 ${apk.absolutePath}")
         set(key, Ui.AwaitingUser(reason))
@@ -189,6 +197,7 @@ class BuildToPlayCoordinator @Inject constructor(
         val deadline = System.currentTimeMillis() + 10 * 60_000
         while (System.currentTimeMillis() < deadline) {
             if (gameApps.universalLastUpdate() >= firedAt) {
+                rememberSha()
                 onDone(System.currentTimeMillis() - started)
                 library.rescan()
                 return true

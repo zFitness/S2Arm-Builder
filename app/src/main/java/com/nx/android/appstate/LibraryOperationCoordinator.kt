@@ -5,7 +5,6 @@ import com.nx.android.data.library.LibraryFileScanner
 import com.nx.android.data.library.PackMoverFiles
 import com.nx.android.domain.GameCleanup
 import com.nx.android.domain.GameEntry
-import com.nx.android.domain.GameConfig
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.PackMover
 import com.nx.android.domain.PortablePack
@@ -22,9 +21,9 @@ class LibraryOperationCoordinator @Inject constructor(
 ) {
     private val moving = HashSet<String>()
 
-    fun beginBuild(game: String, config: GameConfig): Boolean = synchronized(moving) {
+    fun beginBuild(game: String): Boolean = synchronized(moving) {
         if (moving.isNotEmpty() || port.running) return@synchronized false
-        port.begin(game, config)
+        port.begin(game)
         true
     }
 

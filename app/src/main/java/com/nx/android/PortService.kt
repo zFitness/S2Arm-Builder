@@ -18,8 +18,6 @@ import com.nx.android.core.storage.AppPaths
 import com.nx.android.data.AppLocale
 import com.nx.android.data.AppLog
 import com.nx.android.data.PortRunner
-import com.nx.android.domain.ALIAS_AUTO
-import com.nx.android.domain.GameConfig
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.environment.EnvironmentSetup
 import com.nx.android.domain.environment.GuestProcessLauncher
@@ -49,42 +47,19 @@ class PortService : Service() {
         const val ACTION_CANCEL = "com.nx.android.port.CANCEL"
         const val GAME = "game";
         const val KEYS = "keys"
-        const val TOUCH = "touch";
-        const val FPS60 = "fps60";
-        const val EXP = "exp"
-        const val ALIAS = "alias";
-        const val FONT = "font";
-        const val FIRMWARE = "firmware";
-        const val MT = "mt";
-        const val LOW_MEM = "lowmem"
-        const val BUILD_CORE = "buildcore"
-        const val PACK_DIR = "packDir"
-        // The Intent's extras: the port's parameters, handed over from the UI to the service
-        // Intent 的 extra：移植的参数，从界面交到服务手里
+        // The Intent's extras: the port's parameters, handed over from the UI to the service.
+        // 移植的输入只剩源与 keys 两元（prune-porter-residue 3.2）：上游选项（触屏 / 60帧 /
+        // 实验性 / 地址空间 / 系统字体 / 低内存 / 构建核心）在 one-click 命令行上没有对应物，
+        // 已随 porter 契约砍除（prune-porter-residue 2.2 / 2.3）。
 
         /**
          * Starts a port: the state goes up first (the UI turns at once), the service keeps it alive
          * 启动一次移植：状态先起来（界面立刻转向），服务负责让它活着
          */
-        fun start(
-            ctx: Context, game: String, keys: String,
-            touch: Boolean, fps60: Boolean, exp: Boolean, aliasHeadroom: Int,
-            sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
-            packDir: String? = null,
-            lowMem: Boolean = false,
-            buildCore: String = "",
-        ) {
+        fun start(ctx: Context, game: String, keys: String) {
             val i = Intent(ctx, PortService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(GAME, game).putExtra(KEYS, keys)
-                .putExtra(TOUCH, touch).putExtra(FPS60, fps60).putExtra(EXP, exp)
-                .putExtra(ALIAS, aliasHeadroom)
-            if (sharedFont.isNotBlank()) i.putExtra(FONT, sharedFont)
-            if (firmware.isNotBlank()) i.putExtra(FIRMWARE, firmware)
-            if (mtReplay) i.putExtra(MT, true)
-            if (lowMem) i.putExtra(LOW_MEM, true)
-            if (buildCore.isNotBlank()) i.putExtra(BUILD_CORE, buildCore)
-            if (!packDir.isNullOrBlank()) i.putExtra(PACK_DIR, packDir)
             ContextCompat.startForegroundService(ctx, i)
         }
 
@@ -152,16 +127,7 @@ class PortService : Service() {
         val keys = intent.getStringExtra(KEYS) ?: return stop()
         // The state goes up before the foreground notification: the UI turns at once
         // 状态先起来，再挂前台通知：界面立刻转向
-        val cfg = GameConfig(
-            touch = intent.getBooleanExtra(TOUCH, false),
-            fps60 = intent.getBooleanExtra(FPS60, false),
-            experimental = intent.getBooleanExtra(EXP, false),
-            aliasHeadroom = intent.getIntExtra(ALIAS, ALIAS_AUTO),
-            sharedFont = intent.getStringExtra(FONT) ?: "",
-            mtReplay = intent.getBooleanExtra(MT, false),
-            lowMem = intent.getBooleanExtra(LOW_MEM, false),
-        )
-        val began = try { operations.beginBuild(game, cfg) } catch (e: Exception) {
+        val began = try { operations.beginBuild(game) } catch (e: Exception) {
             AppLog.line("[RED] Build history could not be saved: ${e.message}")
             Toast.makeText(this, locale.str(R.string.build_history_unavailable), Toast.LENGTH_LONG).show()
             return stop()
@@ -186,14 +152,7 @@ class PortService : Service() {
         }   // the log bundle takes the exit status: a port the system killed says so
         runner = taskRunner
         try {
-            taskRunner.port(
-                game, keys, intent.getBooleanExtra(TOUCH, false),
-                intent.getBooleanExtra(FPS60, false), intent.getBooleanExtra(EXP, false),
-                intent.getIntExtra(ALIAS, ALIAS_AUTO),
-                intent.getStringExtra(FONT) ?: "", intent.getStringExtra(FIRMWARE) ?: "",
-                intent.getBooleanExtra(MT, false), intent.getStringExtra(PACK_DIR),
-                intent.getBooleanExtra(LOW_MEM, false), intent.getStringExtra(BUILD_CORE) ?: "",
-            ) {
+            taskRunner.port(game, keys) {
                 handler.post {
                     if (runner === taskRunner) {
                         port.finish()
@@ -240,10 +199,11 @@ class PortService : Service() {
      */
     private fun notification(): Notification {
         // Tapping it goes back to the app, on the tab where the port is shown
-        // 点它回到 app，落在显示移植的那一页
+        // 点它回到 app，落在显示移植的那一页（EXTRA_TAB = Tab.BUILDS.ordinal；三页壳后
+        // 构建页是 ordinal 0，默认落地也是它）
         val tap = PendingIntent.getActivity(
             this, 0,
-            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 1)
+            Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, 0)
                 .putExtra(MainActivity.EXTRA_BUILD_ID, port.buildId)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

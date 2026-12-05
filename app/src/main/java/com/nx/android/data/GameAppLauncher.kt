@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.nx.android.domain.GameAppInstall
+import com.nx.android.domain.UniversalAppCheck
 import com.nx.android.domain.PlayResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
@@ -22,6 +23,7 @@ import javax.inject.Singleton
 @Singleton
 class GameAppLauncher @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val prefs: PrefsStore,
 ) {
     private val pm: PackageManager get() = context.packageManager
 
@@ -46,6 +48,49 @@ class GameAppLauncher @Inject constructor(
     /** 载荷里签好的通用 App（组载荷期用固定 debug keystore 签的）；不在 → null，调用方说人话 */
     fun universalApk(): File? =
         File(com.nx.android.s2a.AppPaths(context).engine, "universal-unsigned.apk").takeIf { it.isFile }
+
+    /**
+     * 载荷 APK 的 sha256（portrait-three-page-shell S2 的安装指纹）：装好的通用 App 与载荷比，
+     * 不一致 = 运行时有新版。算一次缓存（68 MB 的文件，哈希几十毫秒，不值得反复读）；
+     * APK 不在 → null（环境没就位，调用方按「给不了安装引导」说话）。
+     */
+    @Volatile
+    private var shaCache: Pair<String, String?>? = null
+
+    fun payloadApkSha256(): String? {
+        val apk = universalApk() ?: return null
+        shaCache?.let { (path, sha) -> if (path == apk.absolutePath && apk.lastModified() == shaCacheStamp) return sha }
+        val sha = runCatching {
+            val dig = java.security.MessageDigest.getInstance("SHA-256")
+            apk.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    dig.update(buf, 0, n)
+                }
+                dig.digest().joinToString("") { "%02x".format(it) }
+            }
+        }.getOrNull()
+        shaCache = apk.absolutePath to sha
+        shaCacheStamp = apk.lastModified()
+        return sha
+    }
+
+    @Volatile
+    private var shaCacheStamp: Long = 0L
+
+    /**
+     * 通用 App 的完整安装态（设置的环境分区与引导的通用 App 步共用；portrait-three-page-shell
+     * S2）：UniversalAppCheck 纯规则 + 这里的设备事实（装没装 / 被停用 / 系统版本 / 两份指纹）。
+     */
+    fun universalState(): UniversalAppCheck.State = UniversalAppCheck.resolve(
+        installed = universalInstallOf() == GameAppInstall.INSTALLED,
+        disabled = universalInstallOf() == GameAppInstall.DISABLED,
+        sdkInt = android.os.Build.VERSION.SDK_INT,
+        payloadSha = payloadApkSha256(),
+        installedSha = prefs.str(PrefsStore.UNIVERSAL_SHA),
+    )
 
     /**
      * 拉：通用 App 库页（或它恢复的入口）。失败不静默：没装 / 被停用 / 起不来各有对应的人话

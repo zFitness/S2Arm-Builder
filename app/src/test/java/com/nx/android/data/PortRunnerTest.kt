@@ -12,29 +12,29 @@ import org.junit.Test
  */
 class PortRunnerTest {
 
-    private fun args(source: String = "/data/user/0/com.s2a.builder/files/build/src/game.xci"): List<String> =
+    private fun args(source: String = "/data/user/0/com.s2arm.builder/files/build/src/game.xci"): List<String> =
         PortRunner.oneclickArgs(
-            bash = "/data/user/0/com.s2a.builder/files/rootfs/usr/bin/bash",
-            oneclick = "/data/user/0/com.s2a.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
+            bash = "/data/user/0/com.s2arm.builder/files/rootfs/usr/bin/bash",
+            oneclick = "/data/user/0/com.s2arm.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
             source = source,
-            keys = "/data/user/0/com.s2a.builder/files/build/prod.keys",
-            fonts = "/data/user/0/com.s2a.builder/files/s2a-fonts",
+            keys = "/data/user/0/com.s2arm.builder/files/build/prod.keys",
+            fonts = "/data/user/0/com.s2arm.builder/files/s2a-fonts",
             out = "/storage/emulated/0/S2Arm/build",
-            events = "/data/user/0/com.s2a.builder/files/build/oneclick.events.jsonl",
+            events = "/data/user/0/com.s2arm.builder/files/build/oneclick.events.jsonl",
         )
 
     @Test
     fun `the command is bash and the one-click script with the android target`() {
         assertEquals(
             listOf(
-                "/data/user/0/com.s2a.builder/files/rootfs/usr/bin/bash",
-                "/data/user/0/com.s2a.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
-                "/data/user/0/com.s2a.builder/files/build/src/game.xci",
+                "/data/user/0/com.s2arm.builder/files/rootfs/usr/bin/bash",
+                "/data/user/0/com.s2arm.builder/files/tool/s2a/pack/oneclick/oneclick.sh",
+                "/data/user/0/com.s2arm.builder/files/build/src/game.xci",
                 "--target", "android",
-                "--keys", "/data/user/0/com.s2a.builder/files/build/prod.keys",
-                "--fonts", "/data/user/0/com.s2a.builder/files/s2a-fonts",
+                "--keys", "/data/user/0/com.s2arm.builder/files/build/prod.keys",
+                "--fonts", "/data/user/0/com.s2arm.builder/files/s2a-fonts",
                 "--out", "/storage/emulated/0/S2Arm/build",
-                "--events", "/data/user/0/com.s2a.builder/files/build/oneclick.events.jsonl",
+                "--events", "/data/user/0/com.s2arm.builder/files/build/oneclick.events.jsonl",
             ),
             args(),
         )
@@ -64,10 +64,8 @@ class PortRunnerTest {
 
     private fun key(game: String = "/storage/FB9A-DC19/games/ns/game.xci", gameSize: Long = 100,
                     gameMtime: Long = 1, keys: String = "/files/build/prod.keys", keysSize: Long = 10,
-                    keysMtime: Long = 1, touch: Boolean = false, fps60: Boolean = false,
-                    buildCore: String = ""): String =
-        PortRunner.inputKey(game, gameSize, gameMtime, keys, keysSize, keysMtime,
-            touch, fps60, false, -1, "", "", false, false, buildCore)
+                    keysMtime: Long = 1): String =
+        PortRunner.inputKey(game, gameSize, gameMtime, keys, keysSize, keysMtime)
 
     @Test
     fun `the same input gives the same key`() {
@@ -87,10 +85,9 @@ class PortRunnerTest {
         assertNotEquals(key(), key(keysMtime = 2))
     }
 
+    /** resume key 只剩 game+keys 两元（prune-porter-residue 3.2）：键里没有 opt 段 */
     @Test
-    fun `changed options are a new key`() {
-        assertNotEquals(key(), key(touch = true))
-        assertNotEquals(key(), key(fps60 = true))
-        assertNotEquals(key(), key(buildCore = "abc123"))
+    fun `the key has no options section`() {
+        assertFalse(key().contains("opt="))
     }
 }

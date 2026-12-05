@@ -56,8 +56,9 @@ data class ForkVersion(
 
 object UpdateVersion {
 
-    /** The fork's own page on GitHub: the source, the issues and the releases all live there */
-    const val REPO_URL = "https://github.com/zFitness/nx2androidX"
+    /** The app's own page on GitHub (rebrand-s2arm-builder / prune 5.1)：源码、issues 与 releases 都在这里；
+     *  releases 页是检查更新的数据源（用户 2026-12-05 建好的发布仓） */
+    const val REPO_URL = "https://github.com/zFitness/S2Arm-Builder"
 
     /** The release page of the fork: it redirects to the newest release's tag */
     const val RELEASES_LATEST_URL = "$REPO_URL/releases/latest"

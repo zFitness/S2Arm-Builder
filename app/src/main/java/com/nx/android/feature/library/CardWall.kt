@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,10 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -31,7 +26,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -112,7 +106,11 @@ internal fun rememberCardIcon(
 }
 
 /**
- * 卡片墙：网格卡片，选中项跟随（手柄导航与触屏点按共用一份选中态）。
+ * 卡片墙：网格卡片，选中项跟随（触屏点按共用一份选中态）。
+ *
+ * portrait-three-page-shell D3/D5：库页并入构建页的滚动列，这里的网格改为按列数分行的普通
+ * 布局（普通 Column 不带自己的滚动）——整页一起滚，游戏量级（个位数到十几款）下没有性能差；
+ * 原来的 LazyVerticalGrid 随独立库页一起退役。列数公式不变（D1，竖屏 2 列起）。
  *
  * [liveStage] / [liveProgress] 是构建中卡片的实时数据（PortState 直读，与构建页日志同源）；
  * [chainOf] 是自动安装链的状态（③ 的内存态，显示增强：已就位卡上那行「安装中 / 失败原因」）。
@@ -133,33 +131,30 @@ internal fun CardWall(
     onViewLog: (LibraryCard) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state = rememberLazyGridState()
-    // 选中项移到边缘之前网格先滚动，选中的前后都留在视野里
-    LaunchedEffect(selectedIndex) {
-        if (cards.isNotEmpty()) state.animateScrollToItem((selectedIndex - 1).coerceIn(0, cards.size - 1))
-    }
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        state = state,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        // 底部留一截：按键提示与助手入口浮在右下角，别盖住最后一排卡
-        contentPadding = PaddingValues(bottom = 96.dp),
-        modifier = modifier.fillMaxSize(),
-    ) {
-        itemsIndexed(cards, key = { _, c -> c.key }) { index, card ->
-            GameCard(
-                card = card,
-                selected = index == selectedIndex,
-                liveStage = if (card.state == CardState.BUILDING) liveStage else "",
-                liveProgress = if (card.state == CardState.BUILDING) liveProgress else 0f,
-                iconLoader = iconLoader,
-                chain = chainOf(card),
-                onClick = { onSelect(index); onAction(card) },
-                onCancelBuild = { onCancelBuild(card) },
-                onDetails = { onDetails(card) },
-                onViewLog = { onViewLog(card) },
-            )
+    // 按列数分行：一行放得下的卡并排，放不满的用等权占位补齐（下一行从新的一行起）
+    val rows = cards.chunked(columns)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        rows.forEachIndexed { rowIndex, row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                row.forEachIndexed { colIndex, card ->
+                    val index = rowIndex * columns + colIndex
+                    GameCard(
+                        card = card,
+                        selected = index == selectedIndex,
+                        liveStage = if (card.state == CardState.BUILDING) liveStage else "",
+                        liveProgress = if (card.state == CardState.BUILDING) liveProgress else 0f,
+                        iconLoader = iconLoader,
+                        chain = chainOf(card),
+                        onClick = { onSelect(index); onAction(card) },
+                        onCancelBuild = { onCancelBuild(card) },
+                        onDetails = { onDetails(card) },
+                        onViewLog = { onViewLog(card) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                // 末行补位：空占位让上面的卡保持与整行等分的宽度（与网格同观感）
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
 }
@@ -177,12 +172,13 @@ private fun GameCard(
     onCancelBuild: () -> Unit,
     onDetails: () -> Unit,
     onViewLog: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val shape = RoundedCornerShape(16.dp)
     val actionLabel = cardActionLabel(card)
     val stateLabel = cardStateLabel(card.state)
     Column(
-        modifier = Modifier
+        modifier = modifier
             .clip(shape)
             .background(androidx.compose.ui.graphics.Brush.linearGradient(coverColors(card.name)))
             .border(
@@ -384,11 +380,13 @@ private fun GameCardPreview() {
                 card = previewCards[0], selected = true, liveStage = "", liveProgress = 0f,
                 iconLoader = { _, _ -> null }, chain = null,
                 onClick = {}, onCancelBuild = {}, onDetails = {}, onViewLog = {},
+                modifier = Modifier.weight(1f),
             )
             GameCard(
                 card = previewCards[1], selected = false, liveStage = "安卓出包", liveProgress = 0.42f,
                 iconLoader = { _, _ -> null }, chain = null,
                 onClick = {}, onCancelBuild = {}, onDetails = {}, onViewLog = {},
+                modifier = Modifier.weight(1f),
             )
         }
     }

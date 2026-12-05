@@ -74,60 +74,12 @@ class EnvCheckTest {
     }
 
     @Test
-    fun `the chip is a hint when the machine's firmware is not imported`() {
-        // 固件是可选的：缺了它 App 照样能用，所以是黄的，不是红的
-        assertEquals(
-            EnvCheck.Chip.HINT,
-            EnvCheck.chip(envReady = true, keysOk = true, firmwareImported = false),
-        )
-    }
-
-    @Test
-    fun `the chip is ready again once the firmware is imported`() {
+    fun `the chip turns green on the cheap facts alone`() {
+        // 固件与档案的判定已删（prune-porter-residue 1.1，由 rebrand-s2arm-builder 轮提前完成）：
+        // 胶囊只看环境与 keys（加上子进程限制的黄灯）——就绪即绿
         assertEquals(
             EnvCheck.Chip.READY,
-            EnvCheck.chip(envReady = true, keysOk = true, firmwareImported = true),
-        )
-    }
-
-    @Test
-    fun `a missing firmware does not hide a missing environment`() {
-        assertEquals(
-            EnvCheck.Chip.NOT_READY,
-            EnvCheck.chip(envReady = false, keysOk = true, firmwareImported = false),
-        )
-        assertEquals(
-            EnvCheck.Chip.NOT_READY,
-            EnvCheck.chip(envReady = true, keysOk = false, firmwareImported = false),
-        )
-    }
-
-    @Test
-    fun `the chip is a hint when the game profiles are not imported`() {
-        // App 不带档案：更新过的玩家一个档案都没有，移植只能盲猜，所以是黄的，不是绿的
-        assertEquals(
-            EnvCheck.Chip.HINT,
-            EnvCheck.chip(envReady = true, keysOk = true, profilesImported = false),
-        )
-    }
-
-    @Test
-    fun `the chip is ready again once the game profiles are imported`() {
-        assertEquals(
-            EnvCheck.Chip.READY,
-            EnvCheck.chip(envReady = true, keysOk = true, profilesImported = true),
-        )
-    }
-
-    @Test
-    fun `the missing profiles do not hide a missing environment`() {
-        assertEquals(
-            EnvCheck.Chip.NOT_READY,
-            EnvCheck.chip(envReady = false, keysOk = true, profilesImported = false),
-        )
-        assertEquals(
-            EnvCheck.Chip.NOT_READY,
-            EnvCheck.chip(envReady = true, keysOk = false, profilesImported = false),
+            EnvCheck.chip(envReady = true, keysOk = true, phantom = PhantomCheck.Status.OFF, preparing = false),
         )
     }
 

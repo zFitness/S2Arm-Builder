@@ -2,8 +2,6 @@ package com.nx.android.data.porting
 
 import android.content.Context
 import com.nx.android.data.PrefsStore
-import com.nx.android.domain.GameConfig
-import com.nx.android.domain.GameConfigJson
 import com.nx.android.domain.porting.BuildSession
 import com.nx.android.domain.porting.PortHistoryRepository
 import com.nx.android.domain.porting.PortPhase
@@ -54,10 +52,10 @@ class BuildSessionRepository @Inject constructor(
     }
 
     @Synchronized
-    fun create(game: String, config: GameConfig): BuildSession {
+    fun create(game: String): BuildSession {
         if (mutableSessions.value.isEmpty()) load()
         check(mutableSessions.value.none { !it.terminal }) { "A build is already active" }
-        val s = BuildSession(UUID.randomUUID().toString(), game, PortPhase.RUNNING, "", System.currentTimeMillis(), config = config)
+        val s = BuildSession(UUID.randomUUID().toString(), game, PortPhase.RUNNING, "", System.currentTimeMillis())
         require(dir(s.id).mkdirs() || dir(s.id).isDirectory) { "Cannot create build history" }
         File(dir(s.id), LOG).createNewFile()
         writeRecord(s)
@@ -171,20 +169,18 @@ class BuildSessionRepository @Inject constructor(
 
     private fun readRecord(dir: File): BuildSession? = try {
         val o = JSONObject(File(dir, RECORD).readText())
-        val c = o.optJSONObject("config")
+        // 旧记录里的 "config"（构建选项，prune-porter-residue 3.2 砍除）读时忽略：Decode 缺字段取默认
         BuildSession(
             o.getString("id"), o.getString("game"), PortPhase.valueOf(o.getString("phase")), o.optString("out"),
-            o.getLong("startedAt"), o.optLong("seconds"), c?.let { GameConfigJson.decode(it) },
+            o.getLong("startedAt"), o.optLong("seconds"),
             o.optString("stage"), o.optDouble("progress").toFloat(), o.optBoolean("legacy"), o.optBoolean("logAvailable", true),
         )
     } catch (_: Exception) { null }
 
     private fun writeRecord(s: BuildSession) {
-        val c = s.config?.let { GameConfigJson.encode(it) }
         val o = JSONObject().put("schemaVersion", 1).put("id", s.id).put("game", s.game).put("phase", s.phase.name)
             .put("out", s.output).put("startedAt", s.startedAt).put("seconds", s.seconds).put("stage", s.stage)
             .put("progress", s.progress).put("legacy", s.legacy).put("logAvailable", s.logAvailable)
-        if (c != null) o.put("config", c)
         check(atomicWrite(File(dir(s.id), RECORD), o.toString())) { "Cannot save build history" }
     }
 

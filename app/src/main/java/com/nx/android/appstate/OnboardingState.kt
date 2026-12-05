@@ -38,6 +38,7 @@ class OnboardingState @Inject constructor(
     private val envCheck: EnvCheckState,
     private val envBuild: EnvBuildState,
     private val keysStore: KeysStore,
+    private val gameApps: com.nx.android.data.GameAppLauncher,
 ) {
     @Volatile var storageOk: Boolean = false
 
@@ -131,6 +132,7 @@ class OnboardingState @Inject constructor(
         storageOk = storageOk, freeGB = freeGB(), neededGB = NEEDED_GB,
         envReady = envReady, keysPath = keysPath, keysOk = keysOk, keysSkipped = keysSkipped,
         batteryOk = batteryOk,
+        universal = gameApps.universalState(),
     )
 
     /** The free space where the environment is built (the app's own, internal storage) */

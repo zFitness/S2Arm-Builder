@@ -40,12 +40,6 @@ class PortRunner(
 
     fun port(
         gameFile: String, keys: String,
-        touch: Boolean, fps60: Boolean, experimental: Boolean,
-        aliasHeadroom: Int,
-        sharedFont: String = "", firmware: String = "", mtReplay: Boolean = false,
-        packDir: String? = null,
-        lowMem: Boolean = false,
-        buildCore: String = "",
         onEnd: () -> Unit,
     ): Thread {
         // A file in a netdisk's folder is not there yet in its middle: the port would read it as a broken dump
@@ -56,9 +50,6 @@ class PortRunner(
         }.apply { start() }
         val source = File(gameFile)
         val events = File(p.build, "oneclick.events.jsonl")
-        // The upstream options (touch / fps60 / the address space / the build core…) have no counterpart on
-        // the one-click command line; they still key the resume below. packDir (the upstream fix-pack
-        // concept) is ignored: NX2A_PACK_DIR is never handed out (build packs are hidden, R1).
         val args = oneclickArgs(
             bash = p.bash.absolutePath,
             oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
@@ -68,12 +59,13 @@ class PortRunner(
             out = p.buildOut.absolutePath,
             events = events.absolutePath,
         )
+        // The resume key is the input's two elements only (prune-porter-residue 3.2): the game source
+        // and the keys. The upstream options (touch / fps60 / the address space / the build core…) had
+        // no counterpart on the one-click command line and were cut with the porter contract
+        // (prune-porter-residue 2.2 / 2.3); the workspace identity is now just what the packaging reads.
         val key = inputKey(
             game = gameFile, gameSize = source.length(), gameMtime = source.lastModified(),
             keys = keys, keysSize = File(keys).length(), keysMtime = File(keys).lastModified(),
-            touch = touch, fps60 = fps60, experimental = experimental, aliasHeadroom = aliasHeadroom,
-            sharedFont = sharedFont, firmware = firmware, mtReplay = mtReplay, lowMem = lowMem,
-            buildCore = buildCore,
         )
         // 一键出包自己的 result 事件（program / pack 键）从日志行里接走：它是两件套组装桥的输入
         var oneClickProgram = ""
@@ -211,18 +203,15 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             if (isDirectory) gameFile else buildSrc
 
         /**
-         * The input's identity for the keyed resume: the same game (path + size + mtime), the same keys
-         * and the same options mean the workspace stays and the pipeline's own caches (the unpack key, the
-         * per-stage stamps) resume the build where it stopped; anything changed is a new key — the
-         * workspace is wiped and the build starts from scratch.
+         * The input's identity for the keyed resume: the same game (path + size + mtime) and the same
+         * keys mean the workspace stays and the pipeline's own caches (the unpack key, the per-stage
+         * stamps) resume the build where it stopped; anything changed is a new key — the workspace is
+         * wiped and the build starts from scratch. Two elements only (prune-porter-residue 3.2): the
+         * game source and the keys content — the one-click command line takes nothing else.
          */
         fun inputKey(game: String, gameSize: Long, gameMtime: Long,
-                     keys: String, keysSize: Long, keysMtime: Long,
-                     touch: Boolean, fps60: Boolean, experimental: Boolean, aliasHeadroom: Int,
-                     sharedFont: String, firmware: String, mtReplay: Boolean, lowMem: Boolean,
-                     buildCore: String): String =
-            "game=$game:$gameSize:$gameMtime|keys=$keys:$keysSize:$keysMtime" +
-                "|opt=$touch,$fps60,$experimental,$aliasHeadroom,$sharedFont,$firmware,$mtReplay,$lowMem,$buildCore"
+                     keys: String, keysSize: Long, keysMtime: Long): String =
+            "game=$game:$gameSize:$gameMtime|keys=$keys:$keysSize:$keysMtime"
     }
 
     /**
@@ -287,18 +276,6 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
         }
         t.start()
         return t
-    }
-
-    /**
-     * Imports a package of game profiles into the player's own folder (porter profiles import).
-     *
-     * The package has to be in the app's own folder: the guest sees the app's files, not the phone's storage, so a package
-     * picked on the SD card is copied into the app's folder before it is handed over. The exit code says whether the
-     * import worked; the porter's own lines say why it did not.
-     */
-    fun importProfiles(packageFile: String, onEnd: (Int) -> Unit): Thread {
-        val args = mutableListOf("-m", "porter.phone_cli", "profiles", "import", packageFile)
-        return start(args, onEnd)
     }
 
     /**

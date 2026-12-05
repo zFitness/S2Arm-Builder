@@ -2,6 +2,7 @@ package com.nx.android.feature.storage
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,13 +23,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -39,11 +43,16 @@ import com.nx.android.domain.StorageUsage
 import com.nx.android.feature.storage.StorageViewModel
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.components.ActionRow
+import com.nx.android.core.ui.components.Hint
 import com.nx.android.core.ui.components.InfoRow
 import com.nx.android.core.ui.components.NoteRow
 import com.nx.android.core.ui.components.rememberGameIcon
 import com.nx.android.core.ui.components.sizeText
+import com.nx.android.core.ui.theme.GlassPanel
 import com.nx.android.core.ui.theme.NxPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 
@@ -111,7 +120,109 @@ fun StorageSection(viewModel: StorageViewModel) {
     InfoRow(title = stringResource(R.string.storage_measured_at), value = measuredAtText(snapshot.scannedAt))
     NoteRow(stringResource(R.string.storage_note_scope))
     NoteRow(stringResource(R.string.storage_note_rules))
+
+    // 交付侧区块（portrait-three-page-shell S1）：交付之后东西真正落在哪儿、各占多少——
+    // 每款游戏的 img（通用 App 的 media 目录）、builder 自己的常驻、两个卷各自的剩余空间。
+    DeliverySide(snapshot)
 }
+
+/**
+ * 交付侧的占用（portrait-three-page-shell S1）。实测口径（Y700，2026-12-05）：每款游戏常驻
+ * ≈1.4 GB（media img 1.29 GB + 通用 App 私有 ≈68 MB）；builder 常驻 = 载荷环境 tool/ 364 MB +
+ * rootfs 255 MB + 字体 17 MB ≈ 636 MB。
+ *
+ * 量的东西与上面的占用统计分开：那边量的是 app 私有的工作区与包（有闸门 / 可取消 / 当天
+ * 复用），这边量的是交付后的常驻（进分区量一次，量完为止；树都不大，量得快）。
+ * 删除某款在通用 App 库页里做（builder 不越界），通用 App 自己的私有数据（每款 ≈68 MB）
+ * builder 不去量——那是别的应用的目录。
+ */
+@Composable
+private fun DeliverySide(snapshot: StorageUsage.Snapshot) {
+    val context = LocalContext.current
+    // 量一次：进分区开量（IO 线程），量完停。produceState 自己管取消（分区切走 = 协程取消）
+    val measured by produceState(initialValue = DeliveryUsage(), key1 = Unit) {
+        value = withContext(Dispatchers.IO) {
+            val paths = com.nx.android.s2a.AppPaths(context)
+            val fixed = listOf("tool" to paths.tool, "rootfs" to paths.rootfs, "fonts" to paths.fonts)
+                .map { (label, dir) -> label to dir.takeIf { it.isDirectory } }
+            var fixedBytes = 0L
+            val acc = StorageUsage.Acc()
+            for ((_, dir) in fixed) {
+                if (dir != null) {
+                    runCatching { StorageUsage.measure(dir, acc, maxFiles = 200_000, maxMillis = 10_000) }
+                    fixedBytes += acc.bytes
+                    acc.bytes = 0; acc.files = 0
+                }
+            }
+            // 每款游戏的 img：通用 App 导入后的常驻落点（media/games/<titleId>/，game.img 是大头）
+            val gamesDir = File(android.os.Environment.getExternalStorageDirectory(),
+                "Android/media/org.s2arm.android/games")
+            val games = gamesDir.listFiles()?.filter { it.isDirectory }?.map { dir ->
+                // 目录里全是这台游戏自己的文件（img + 附属）：按文件长度加总，不递归别处
+                val bytes = dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+                GameImg(dir.name, bytes)
+            }?.sortedByDescending { it.bytes } ?: emptyList()
+            val freeExternal = try {
+                android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path).availableBytes
+            } catch (e: Exception) { 0L }
+            val freeInternal = try {
+                android.os.StatFs(context.filesDir.path).availableBytes
+            } catch (e: Exception) { 0L }
+            DeliveryUsage(fixedBytes, games, freeExternal, freeInternal)
+        }
+    }
+    // 显示名从占用统计的清单借（id = titleId）：借不到的亮 titleId，数字是准的
+    val names = snapshot.items.associate { it.id to it.name }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                stringResource(R.string.storage_universal_games),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+            )
+            if (measured.games.isEmpty()) {
+                Hint(stringResource(R.string.storage_universal_games_empty))
+            } else {
+                for (g in measured.games) {
+                    InfoRow(title = names[g.titleId] ?: g.titleId, value = sizeText(g.bytes))
+                }
+            }
+            NoteRow(stringResource(R.string.storage_universal_private_note))
+        }
+    }
+    GlassPanel(Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            InfoRow(
+                title = stringResource(R.string.storage_builder_fixed),
+                note = stringResource(R.string.storage_builder_fixed_note),
+                value = if (measured.fixedBytes > 0) sizeText(measured.fixedBytes)
+                        else stringResource(R.string.storage_measuring_now),
+            )
+            InfoRow(
+                title = stringResource(R.string.storage_free_external),
+                value = if (measured.freeExternal > 0) sizeText(measured.freeExternal)
+                        else stringResource(R.string.storage_measuring_now),
+            )
+            InfoRow(
+                title = stringResource(R.string.storage_free_internal),
+                value = if (measured.freeInternal > 0) sizeText(measured.freeInternal)
+                        else stringResource(R.string.storage_measuring_now),
+            )
+            NoteRow(stringResource(R.string.storage_delete_in_universal))
+            NoteRow(stringResource(R.string.storage_space_rule))
+        }
+    }
+}
+
+/** 通用 App 里一款游戏的 img 占用（titleId 是目录名；显示名由外面借） */
+private data class GameImg(val titleId: String, val bytes: Long)
+
+/** 交付侧一次量出来的数（量完才有非零值；量着的时候各行显示「正在量」） */
+private data class DeliveryUsage(
+    val fixedBytes: Long = 0L,
+    val games: List<GameImg> = emptyList(),
+    val freeExternal: Long = 0L,
+    val freeInternal: Long = 0L,
+)
 
 /** 汇总：合计（大字 + 品牌色） */
 @Composable

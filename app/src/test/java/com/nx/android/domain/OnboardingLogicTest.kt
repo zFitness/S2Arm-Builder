@@ -18,10 +18,12 @@ class OnboardingLogicTest {
         env: Boolean = true,
         keysOk: Boolean = true,
         keysSkipped: Boolean = false,
+        universal: UniversalAppCheck.State = UniversalAppCheck.State.READY,
     ) = ObFacts(
         storageOk = storage, freeGB = free, neededGB = 2,
         envReady = env, keysPath = if (keysOk) "/sdcard/switch/prod.keys" else "",
         keysOk = keysOk, keysSkipped = keysSkipped,
+        universal = universal,
     )
 
     // ---- the gates ---------------------------------------------------------------------------------------------
@@ -47,6 +49,14 @@ class OnboardingLogicTest {
     }
 
     @Test
+    fun `the universal step never blocks the setup`() {
+        // 拍板 Q2/S2：这一步不是闸门——未装可以过（安装引导给了就尽责了），装不上交付链还会再引导
+        for (u in UniversalAppCheck.State.entries) {
+            assertTrue(OnboardingLogic.canAdvance(ObStep.UNIVERSAL, facts(universal = u)))
+        }
+    }
+
+    @Test
     fun `done never advances by its gate`() {
         assertFalse(OnboardingLogic.canAdvance(ObStep.DONE, facts()))
     }
@@ -55,11 +65,17 @@ class OnboardingLogicTest {
 
     @Test
     fun `the last step's action is always available`() {
-        // the way into the library: the player may always take it once they are there
+        // the way into the build page: the player may always take it once they are there
         assertTrue(OnboardingLogic.canAct(ObStep.DONE, facts()))
         assertTrue(OnboardingLogic.canAct(ObStep.DONE, facts(storage = false, env = false, keysOk = false)))
         // the gate itself still says no: the last step has no next step
         assertFalse(OnboardingLogic.canAdvance(ObStep.DONE, facts()))
+    }
+
+    @Test
+    fun `the universal step advances even when the install did not happen`() {
+        assertTrue(OnboardingLogic.canAct(ObStep.UNIVERSAL, facts(universal = UniversalAppCheck.State.NOT_INSTALLED)))
+        assertTrue(OnboardingLogic.canAct(ObStep.UNIVERSAL, facts(universal = UniversalAppCheck.State.APK_MISSING)))
     }
 
     @Test

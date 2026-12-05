@@ -47,7 +47,8 @@ import com.nx.android.feature.filepicker.PickerRequest
  * 所以预览可以拿假状态单独看它。
  */
 @Composable
-fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequest: (PickerRequest) -> Unit) {
+fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequest: (PickerRequest) -> Unit,
+                     onStartFirstBuild: () -> Unit = {}) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
 
@@ -56,10 +57,11 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequ
 
     OnboardingContent(
         uiState = uiState,
+        universalChain = { actions.universalChain() },
         actions = OnboardingActions(
             onNext = { viewModel.next() },
             onBack = { viewModel.back() },
-            onOpenLibrary = { viewModel.openLibrary() },
+            onOpenBuilds = { viewModel.openLibrary() },
             onAskStorage = { actions.onAskStorage() },
             onAskBattery = { actions.onAskBattery() },
             onUnpack = { viewModel.unpack() },
@@ -70,29 +72,30 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequ
                     onPicked = { f -> viewModel.chooseKeys(f.path) }))
             },
             onKeysSkippedChange = { if (it) viewModel.skipKeys() else viewModel.unskipKeys() },
-            firmware = actions.firmware(),
-            onChooseFirmwareFile = {
-                onRequest(PickerRequest(PickerMode.FILE, setOf("zip"), null,
-                    locale.str(R.string.fw_pick),
-                    onPicked = { f -> actions.onImportFirmware(f) }))
-            },
+            // 通用 App 步（S2）：装一次，静默通道 → 系统安装器回退都在链里
+            onInstallUniversal = { actions.onInstallUniversal() },
+            // 完成步的「发起首个构建」：收起引导 → 落构建页 → 直接开选源（外层接，见 AppRoot）
+            onStartFirstBuild = onStartFirstBuild,
         ),
     )
 }
 
-/** 页面上的动作：下一步、上一步、进入游戏库、要权限、要电池豁免、解包、选 keys、跳过 keys */
+/** 页面上的动作：下一步、上一步、进构建页、要权限、要电池豁免、解包、选 keys、跳过 keys */
 internal data class OnboardingActions(
     val onNext: () -> Unit,
     val onBack: () -> Unit,
-    val onOpenLibrary: () -> Unit,
+    val onOpenBuilds: () -> Unit,
     val onAskStorage: () -> Unit,
     val onAskBattery: () -> Unit,
     val onUnpack: () -> Unit,
     val onChooseKeysFile: () -> Unit,
     val onKeysSkippedChange: (Boolean) -> Unit,
-    // 固件（可选）：整机级的一份，导入 zip 解到 App 的私有目录
-    val firmware: String = "",
-    val onChooseFirmwareFile: () -> Unit = {},
+    // 通用 App 步（portrait-three-page-shell Q2/S2）：安装引导（幂等；已装时点了也不重复装）
+    val onInstallUniversal: () -> Unit = {},
+    // 完成步的「发起首个构建」：收起引导、落构建页、直接开选源
+    val onStartFirstBuild: () -> Unit = {},
+    // 通用 App 安装链的状态（这一步的行上显示安装中 / 等确认 / 完成 / 失败原因）
+    val universalChain: () -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null },
 )
 
 /**
@@ -101,7 +104,8 @@ internal data class OnboardingActions(
  * 无状态——只有 [uiState] 与动作；闸门（这一步能不能往下走）是纯函数算的。
  */
 @Composable
-internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingActions) {
+internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingActions,
+                               universalChain: () -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null }) {
     val can = OnboardingLogic.canAct(uiState.step, uiState.facts)
 
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 16.dp),
@@ -111,7 +115,8 @@ internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingAc
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stepTitle(uiState.step), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text(stringResource(R.string.onb_step_of, uiState.step.ordinal + 1, ObStep.entries.size - 1),
+                Text(stringResource(R.string.onb_step_of, (uiState.step.ordinal + 1).coerceAtMost(ObStep.entries.size - 1),
+                     ObStep.entries.size - 1),
                      style = MaterialTheme.typography.bodySmall,
                      color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -141,9 +146,9 @@ internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingAc
                 when (uiState.step) {
                     ObStep.WELCOME -> WelcomeStep(uiState.facts, actions.onAskStorage, actions.onAskBattery)
                     ObStep.ENV -> EnvStep(uiState, actions.onUnpack)
-                    ObStep.KEYS -> KeysStep(uiState, actions.onChooseKeysFile, actions.onKeysSkippedChange,
-                        actions.firmware, actions.onChooseFirmwareFile)
-                    ObStep.DONE -> DoneStep()
+                    ObStep.KEYS -> KeysStep(uiState, actions.onChooseKeysFile, actions.onKeysSkippedChange)
+                    ObStep.UNIVERSAL -> UniversalStep(uiState.facts.universal, universalChain(), actions.onInstallUniversal)
+                    ObStep.DONE -> DoneStep(actions.onStartFirstBuild)
                 }
             }
         }
@@ -157,7 +162,7 @@ internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingAc
             Spacer(Modifier.weight(1f))
             CapsuleButton(
                 text = primaryLabel(uiState.step, can),
-                onClick = { if (uiState.step == ObStep.DONE) actions.onOpenLibrary() else actions.onNext() },
+                onClick = { if (uiState.step == ObStep.DONE) actions.onOpenBuilds() else actions.onNext() },
                 enabled = can,
             )
         }
@@ -169,6 +174,7 @@ private fun stepTitle(s: ObStep): String = when (s) {
     ObStep.WELCOME -> stringResource(R.string.onb_welcome, stringResource(R.string.app_name))
     ObStep.ENV -> stringResource(R.string.onb_prepare_env)
     ObStep.KEYS -> "prod.keys"
+    ObStep.UNIVERSAL -> stringResource(R.string.onb_universal)
     ObStep.DONE -> stringResource(R.string.onb_all_ready)
 }
 
@@ -177,7 +183,8 @@ private fun primaryLabel(s: ObStep, can: Boolean): String = when (s) {
     ObStep.WELCOME -> stringResource(R.string.common_start)
     ObStep.ENV -> if (can) stringResource(R.string.common_continue) else stringResource(R.string.onb_waiting_env)
     ObStep.KEYS -> if (can) stringResource(R.string.common_continue) else stringResource(R.string.onb_waiting_check)
-    ObStep.DONE -> stringResource(R.string.onb_enter_library)
+    ObStep.UNIVERSAL -> stringResource(R.string.common_continue)
+    ObStep.DONE -> stringResource(R.string.onb_enter_builds)
 }
 
 /** 预览：第一步（权限与空间） */

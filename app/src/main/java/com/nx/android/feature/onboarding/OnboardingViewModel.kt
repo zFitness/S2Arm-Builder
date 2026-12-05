@@ -53,6 +53,7 @@ class OnboardingViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OnboardingUiState())
 
+    /** 通用 App 安装链状态经 AppActions 查（UniversalStep 显示安装中 / 等确认 / 完成 / 失败原因） */
     fun openLibrary() = onboarding.openLibrary()
     fun next() = onboarding.next()
     fun back() = onboarding.back()

@@ -20,7 +20,7 @@ class LibraryBoardTest {
         inImport: Boolean = true,
     ): PlacedGame {
         val path = if (inImport) "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入"
-        else "/data/data/com.s2a.builder/files/build/out/delivery"
+        else "/data/data/com.s2arm.builder/files/build/out/delivery"
         return PlacedGame(titleId, path, name,
             "$path/$name.s2arm", "$path/$name.img", path, placedAt = placedAt)
     }

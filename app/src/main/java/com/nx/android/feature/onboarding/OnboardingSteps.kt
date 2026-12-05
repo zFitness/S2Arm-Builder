@@ -3,6 +3,7 @@ package com.nx.android.feature.onboarding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -19,8 +20,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nx.android.R
 import com.nx.android.core.ui.PreviewSurface
-import com.nx.android.core.ui.components.FirmwareHint
-import com.nx.android.core.ui.components.FirmwareRow
+import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.components.Hint
 import com.nx.android.core.ui.components.QuietButton
 import com.nx.android.core.ui.components.Section
@@ -28,6 +28,7 @@ import com.nx.android.core.ui.components.StatusDot
 import com.nx.android.core.ui.theme.NxPalette
 import com.nx.android.domain.ObFacts
 import com.nx.android.domain.ObStep
+import com.nx.android.domain.UniversalAppCheck
 
 /**
  * 引导的四个步骤：欢迎（权限、空间与后台运行）、环境、keys、好了。
@@ -175,8 +176,6 @@ internal fun KeysStep(
     uiState: OnboardingUiState,
     onChooseKeysFile: () -> Unit,
     onKeysSkippedChange: (Boolean) -> Unit,
-    firmware: String = "",
-    onChooseFirmwareFile: () -> Unit = {},
 ) {
     Section(stringResource(R.string.onb_prod_keys)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -204,13 +203,6 @@ internal fun KeysStep(
             }
         }
         Hint(stringResource(R.string.onb_keys_common_places))
-        // 固件（可选）：整机级的一份。读主机系统数据的游戏才需要它，导入了就用，不导入也能过
-        // 这一行不显示清除按钮：引导页里它没有可用的动作，导入的那份由设置页去清
-        FirmwareRow(
-            imported = firmware,
-            onImport = onChooseFirmwareFile,
-        )
-        FirmwareHint()
     }
 //    if (!uiState.keysOk && !uiState.keysChecking) {
 //        Row(verticalAlignment = Alignment.CenterVertically) {
@@ -255,13 +247,111 @@ private fun KeysStepWrongPreview() {
 }
 
 @Composable
-internal fun DoneStep() {
+internal fun DoneStep(onStartFirstBuild: () -> Unit = {}) {
     Section(stringResource(R.string.onb_done)) {
         Text(
             stringResource(R.string.onb_done_text) + "\n" +
                 stringResource(R.string.onb_done_next),
             style = MaterialTheme.typography.bodyMedium,
         )
+        // 游戏源一句话教学 + 直达动作（玩家操作原则：一句话 + 直达足够，不把教学堆成门槛）
+        Hint(stringResource(R.string.onb_done_source_hint))
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CapsuleButton(stringResource(R.string.onb_done_first_build), onStartFirstBuild, modifier = Modifier.weight(1f))
+        }
         Hint(stringResource(R.string.onb_skipped_steps))
+    }
+}
+
+/**
+ * 通用 App 步（portrait-three-page-shell Q2/S2）：org.s2arm.android 是全链路唯一的一次性安装
+ * （装机 = 通用 App 一次 + 两件套每款）。未装给安装引导（走 BuildToPlayCoordinator 的既有
+ * 通道：静默 → 系统安装器回退，链状态就在这一行上）；已装 ✓ 直接过；载荷换了新引擎而机上
+ * 还是旧版 → 「有新版，要更新吗」（覆盖装不丢数据）；低于 Android 14 说明原因跳过。
+ *
+ * 这一步**不是闸门**：装不上不困住引导，构建交付时还会再引导一次（幂等）。
+ */
+@Composable
+internal fun UniversalStep(
+    universal: UniversalAppCheck.State,
+    chain: com.nx.android.appstate.BuildToPlayCoordinator.Ui?,
+    onInstall: () -> Unit,
+) {
+    Section(stringResource(R.string.onb_universal)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            when {
+                chain is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Installing ||
+                    chain is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
+                    CircularProgressIndicator(Modifier.width(18.dp).height(18.dp), strokeWidth = 2.dp, color = NxPalette.Cream)
+                else -> StatusDot(
+                    when (universal) {
+                        UniversalAppCheck.State.READY, UniversalAppCheck.State.UPDATE_AVAILABLE -> NxPalette.Ready
+                        UniversalAppCheck.State.NOT_INSTALLED, UniversalAppCheck.State.APK_MISSING -> NxPalette.Building
+                        UniversalAppCheck.State.DISABLED, UniversalAppCheck.State.UNSUPPORTED -> NxPalette.Building
+                    }
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    when (universal) {
+                        UniversalAppCheck.State.READY -> stringResource(R.string.onb_universal_ready)
+                        UniversalAppCheck.State.NOT_INSTALLED -> stringResource(R.string.onb_universal_missing)
+                        UniversalAppCheck.State.DISABLED -> stringResource(R.string.universal_disabled)
+                        UniversalAppCheck.State.UPDATE_AVAILABLE -> stringResource(R.string.universal_update_prompt)
+                        UniversalAppCheck.State.UNSUPPORTED -> stringResource(R.string.onb_universal_unsupported)
+                        UniversalAppCheck.State.APK_MISSING -> stringResource(R.string.universal_apk_missing)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                when (chain) {
+                    is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
+                        Hint(stringResource(R.string.universal_awaiting, chain.reason))
+                    is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Done ->
+                        Hint(stringResource(R.string.autoinstall_done, chain.millis / 1000f))
+                    is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Failed ->
+                        Hint(stringResource(R.string.universal_install_failed, chain.reason))
+                    else -> Unit
+                }
+            }
+            when {
+                universal == UniversalAppCheck.State.NOT_INSTALLED ||
+                    universal == UniversalAppCheck.State.UPDATE_AVAILABLE ->
+                    QuietButton(
+                        if (universal == UniversalAppCheck.State.UPDATE_AVAILABLE) stringResource(R.string.universal_update)
+                        else stringResource(R.string.onb_universal_install),
+                        onInstall,
+                    )
+                else -> Unit
+            }
+        }
+        Hint(
+            when (universal) {
+                UniversalAppCheck.State.UNSUPPORTED -> stringResource(R.string.onb_universal_unsupported_hint)
+                else -> stringResource(R.string.onb_universal_hint)
+            }
+        )
+    }
+}
+
+/** 预览：通用 App 未装（安装按钮 + 说明） */
+@Preview(name = "Step, universal missing", widthDp = 420, heightDp = 300, showBackground = true)
+@Composable
+private fun UniversalStepMissingPreview() {
+    PreviewSurface {
+        Column(Modifier.fillMaxWidth()) {
+            UniversalStep(UniversalAppCheck.State.NOT_INSTALLED, chain = null, onInstall = {})
+        }
+    }
+}
+
+/** 预览：通用 App 已就绪（✓ 直接过） */
+@Preview(name = "Step, universal ready", widthDp = 420, heightDp = 260, showBackground = true)
+@Composable
+private fun UniversalStepReadyPreview() {
+    PreviewSurface {
+        Column(Modifier.fillMaxWidth()) {
+            UniversalStep(UniversalAppCheck.State.READY, chain = null, onInstall = {})
+        }
     }
 }

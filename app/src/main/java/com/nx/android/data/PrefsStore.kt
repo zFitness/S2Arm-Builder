@@ -24,16 +24,10 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         const val NAME = "nx2a"
         // the old app's key, unchanged
         const val KEYS = "keys"
-        // the imported firmware package (a zip): its file name; the unpacked copy is in the app's own folder
-        const val FIRMWARE = "firmware"
-        // the old app's global port options: a game without its own config keeps them as the defaults
-        const val LEGACY_TOUCH = "touch"
-        const val LEGACY_FPS60 = "fps60"
-        const val LEGACY_EXPERIMENTAL = "experimental"
+
         // the app's own language: "" follows the phone, "zh" and "en" are the player's own choice
         const val LANG = "lang"
         // the library's memory
-        const val LIB_CONFIGS = "lib.configs"
         const val LIB_PORTS = "lib.ports"
         // title ID → the data pack's path the last time it was seen (for the storage page's "out of reach")
         const val LIB_PACKS = "lib.packs"
@@ -49,8 +43,7 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         const val OB_STEP = "ob.step"
         const val OB_LATER = "ob.later"
         const val OB_COMPLETED = "ob.completed"
-        // the open-source notice: the player has seen it (once is enough)
-        const val OSS_NOTICE_SHOWN = "oss.notice.shown"
+
         // the port: the interruption marker and the history
         const val PORT_RUNNING = "port.running"
         const val PLAYER_LAST_START = "player.lastStart"
@@ -72,6 +65,9 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         const val AGENT_BADGE = "agent.badge"
         // 构建后自动安装（build-to-play-automation）：开 = 就位后自动装游戏 app（默认开）；关 = 就位完成即止
         const val AUTO_INSTALL = "build.autoInstall"
+        // 通用 App 上次安装的 APK 指纹（portrait-three-page-shell S2）：安装链成功时写，与载荷
+        // 里 universal-unsigned.apk 的 sha256 比对——不一致 = 运行时有新版，提示覆盖装
+        const val UNIVERSAL_SHA = "universal.installed.sha256"
     }
 
     val prefs: SharedPreferences = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)

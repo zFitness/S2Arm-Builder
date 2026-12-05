@@ -1,6 +1,5 @@
 package com.nx.android.domain
 
-import org.json.JSONObject
 import java.io.File
 
 /** 游戏源文件的后缀（选择器白名单，小写、不带点）：前四种走 porter，nup 是 Switch 2 的容器 */
@@ -78,63 +77,6 @@ data class GameEntry(
         get() = pack != null && File(pack.pack, PortablePack.ROMFS).isDirectory
 }
 
-
-/**
- * 额外地址空间（别名区）：-1 = Auto（不指定，由移植器按自己的规则决定：档案调通过的版本不加，
- * 没调通过的加 8 GB），0~48 GB 为玩家手动指定。它编译进宿主的内存布局，改了要重新构建。
- */
-const val ALIAS_AUTO = -1
-
-data class GameConfig(
-    val touch: Boolean = false,
-    val fps60: Boolean = false,
-    val experimental: Boolean = false,
-    val aliasHeadroom: Int = ALIAS_AUTO,
-    /** 玩家自己的系统字体（.ttf 的路径）：空 = 用 App 自带的那份（包里带 CJK 字形） */
-    val sharedFont: String = "",
-    /** 多线程回放：游戏的 Vulkan 命令录到自己的线程上（热闹场景里更快；要关掉得重新移植） */
-    val mtReplay: Boolean = false,
-    /** 低内存模式：着色器翻译最多两个进程（慢一些，但内存紧张的机器不会被系统杀掉） */
-    val lowMem: Boolean = false,
-    /** 构建核心：configs/ 下的配置文件夹名（"" = main，不用配置）。改的是编进宿主的代码状态，改了要重新构建 */
-    val buildCore: String = "",
-)
-
-/**
- * 按游戏配置的存取：JSON 一个游戏一条。纯值，不碰 Android，测试跑在 JVM 上。
- * 旧版本存下的配置没有 "alias" 这一项，读出来是 Auto，构建行为与那时一致；
- * "font" / "mt" 同样是新加的，老配置读出来是"没填 / 关"。
- * 固件不是按游戏的：它是整机级的一份（环境里导入，移植时统一带上），所以不在这里。
- */
-object GameConfigJson {
-
-    fun encode(c: GameConfig): JSONObject = JSONObject()
-        .put("touch", c.touch).put("fps60", c.fps60).put("exp", c.experimental)
-        .put("alias", c.aliasHeadroom)
-        .put("font", c.sharedFont).put("mt", c.mtReplay)
-        .put("lowmem", c.lowMem)
-        .put("core", c.buildCore)
-
-    fun decode(o: JSONObject): GameConfig = GameConfig(
-        o.optBoolean("touch"), o.optBoolean("fps60"), o.optBoolean("exp"), o.optInt("alias", ALIAS_AUTO),
-        o.optString("font", ""), o.optBoolean("mt", false), o.optBoolean("lowmem", false),
-        o.optString("core", ""))
-}
-
-/** Moves filename-keyed legacy options to title IDs once the library can identify their games. */
-object GameConfigMigration {
-    fun migrateLegacy(configs: MutableMap<String, GameConfig>, games: List<GameEntry>): Boolean {
-        var changed = false
-        for (entry in games) {
-            if (configs.containsKey(entry.titleId)) continue
-            val sourceName = entry.sourcePath?.let { File(it).name } ?: continue
-            val config = configs.remove(sourceName) ?: continue
-            configs[entry.titleId] = config
-            changed = true
-        }
-        return changed
-    }
-}
 
 /**
  * 一个完成的移植：数据包是唯一产物（手机线不再产出 APK），宿主程序（libdmplay.so）在包里，App 的

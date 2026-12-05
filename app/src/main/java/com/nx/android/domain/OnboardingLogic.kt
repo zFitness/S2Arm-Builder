@@ -1,7 +1,7 @@
 package com.nx.android.domain
 
 /** The guided setup's steps */
-enum class ObStep { WELCOME, ENV, KEYS, DONE }
+enum class ObStep { WELCOME, ENV, KEYS, UNIVERSAL, DONE }
 
 /** What the machine can do right now: the facts the gates read */
 data class ObFacts(
@@ -18,6 +18,12 @@ data class ObFacts(
      * check that blocks the setup on those phones is worse than a hint.
      */
     val batteryOk: Boolean = false,
+    /**
+     * 通用 App 的安装态（portrait-three-page-shell S2）：UniversalAppCheck.resolve 的结果。
+     * 引导的这一步**不是闸门**——装不上（玩家取消 / 失败）不困住引导，交付链会再引导一次
+     * （幂等）；这一步只做「首启备齐」这件事。
+     */
+    val universal: UniversalAppCheck.State = UniversalAppCheck.State.NOT_INSTALLED,
 )
 
 /**
@@ -37,6 +43,8 @@ object OnboardingLogic {
         ObStep.WELCOME -> f.storageOk && f.freeGB >= f.neededGB
         ObStep.ENV -> f.envReady
         ObStep.KEYS -> f.keysOk || f.keysSkipped
+        // 通用 App 步不拦人：未装可以过（安装引导给了就尽责了），装不上交付链还会再引导（幂等）
+        ObStep.UNIVERSAL -> true
         ObStep.DONE -> false
     }
 
@@ -50,7 +58,7 @@ object OnboardingLogic {
     /**
      * Where a saved step lands now: back to the earliest one whose premise no longer holds. The permission
      * taken away lands on Welcome, an environment that went missing on Env, keys that stopped being valid on
-     * Keys; a step before all that stays.
+     * Keys; a step before all that stays. 通用 App 步没有前提（它不是闸门），不回退。
      */
     fun revalidate(saved: ObStep, f: ObFacts): ObStep {
         var s = saved

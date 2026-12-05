@@ -13,7 +13,6 @@ import com.nx.android.domain.PortEvents
 import com.nx.android.domain.porting.PortPhase
 import com.nx.android.domain.porting.PortPhaseTransitions
 import com.nx.android.domain.porting.PortProgress
-import com.nx.android.domain.GameConfig
 import com.nx.android.domain.porting.BuildSession
 import com.nx.android.data.porting.BuildSessionRepository
 import javax.inject.Inject
@@ -40,7 +39,6 @@ class PortState @Inject constructor(
         val startedAt: Long,   // wall clock of the start
         val seconds: Long,     // how long it took
         val id: String = "",
-        val config: GameConfig? = null,
         val legacy: Boolean = false,
         val logAvailable: Boolean = true,
     )
@@ -76,8 +74,8 @@ class PortState @Inject constructor(
     }
 
     /** The port begins: fresh state, and the marker that survives the process (the interrupted case reads it) */
-    fun begin(game: String, config: GameConfig = GameConfig()) {
-        val session = sessions.create(game, config)
+    fun begin(game: String) {
+        val session = sessions.create(game)
         history = sessions.load().map(::toRecord)
         phase = PortPhase.RUNNING
         buildId = session.id
@@ -225,5 +223,5 @@ class PortState @Inject constructor(
     }
 
     private fun toRecord(s: BuildSession) = Record(s.game, s.phase, s.output, s.startedAt, s.seconds,
-        s.id, s.config, s.legacy, s.logAvailable)
+        s.id, s.legacy, s.logAvailable)
 }

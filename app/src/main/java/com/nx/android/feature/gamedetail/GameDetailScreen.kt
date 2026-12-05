@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Tune
@@ -176,9 +175,10 @@ private enum class Removal { CACHE, DELETE, FORGET }
 private enum class DetailTab { OVERVIEW, RUN, SAVES, MODS }
 
 /**
- * port-nx2a-app-shell（design D3）：绑定内嵌 player 的区域——运行/存档/模组分页、导出（数据包/APK/
- * 构建包）、桌面快捷方式、重建运行库、删除存档——入口隐藏不删，待 S2Arm 对应物接入后恢复。
+ * port-nx2a-app-shell（design D3）：绑定内嵌 player 的区域——运行/存档/模组分页、导出（数据包/APK）、
+ * 桌面快捷方式、重建运行库、删除存档——入口隐藏不删，待 S2Arm 对应物接入后恢复。
  * 恢复时把这里改回 true（并把 AppRoot 传进来的 agentVisible 一并接回）。
+ * 构建包的导出与重建选择弹窗已随 porter 契约砍除（prune-porter-residue 2.2），恢复时另接选择 UI。
  */
 private const val PLAYER_BOUND_AREAS_VISIBLE = false
 
@@ -255,25 +255,12 @@ private fun apkFailureText(failure: String?): String {
 fun GameDetailRoute(lib: LibraryState, port: PortState,
                     e: GameEntry, installedDrivers: List<Driver>, actions: AppActions, onGoBuilds: () -> Unit,
                     onRequest: (PickerRequest) -> Unit, onClose: () -> Unit, navActive: Boolean = false,
-                    onOpenAgent: () -> Unit = {}, agentVisible: Boolean = true,
-                     onExportBuildCore: ((String, String) -> Unit)? = null) {
+                    onOpenAgent: () -> Unit = {}, agentVisible: Boolean = true) {
     val viewModel: GameDetailViewModel = hiltViewModel(key = "game-detail-${e.key}")
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(e.titleId, e.pack?.pack) { viewModel.open(e.titleId, e.pack?.pack) }
     DisposableEffect(viewModel, e.titleId) {
         onDispose { viewModel.close(e.titleId) }
-    }
-    // 「重建运行库」先弹构建包选择（main 与全部构建包，不过滤），选完才走重建那扇门
-    var rebuildCoreFor by remember { mutableStateOf<Pair<File, String>?>(null) }
-    rebuildCoreFor?.let { (pack, label) ->
-        BuildCoreDialog(
-            viewModel = viewModel, pack = pack, titleId = e.titleId,
-            onConfirm = { config ->
-                rebuildCoreFor = null
-                actions.onRunRebuild(pack, label, config)
-            },
-            onDismiss = { rebuildCoreFor = null },
-        )
     }
     GameDetailScreen(lib, port, e, installedDrivers, viewModel.saveRepository, viewModel.saveIo,
         viewModel.exportService, viewModel.exportState, viewModel.apkMetaStore,
@@ -282,9 +269,7 @@ fun GameDetailRoute(lib: LibraryState, port: PortState,
         viewModel::selectExternalDisplay,
         viewModel::selectMod, viewModel::importMod, viewModel::deleteMod,
         actions, onGoBuilds, onRequest, onClose,
-        navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible,
-        onExportBuildCore = onExportBuildCore,
-        onRebuildRequest = { pack, label -> rebuildCoreFor = pack to label })
+        navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible)
 }
 
 @Composable
@@ -304,9 +289,7 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                         actions: AppActions, onGoBuilds: () -> Unit,
                         onRequest: (PickerRequest) -> Unit, onClose: () -> Unit,
                         navActive: Boolean = false, onOpenAgent: () -> Unit = {},
-                        agentVisible: Boolean = true,
-                        onExportBuildCore: ((String, String) -> Unit)? = null,
-                        onRebuildRequest: (File, String) -> Unit = { _, _ -> }) {
+                        agentVisible: Boolean = true) {
     val locale = LocalAppLocale.current
     val status = lib.statusOf(e)
     // Title ID：游戏的身份（还没构建过的还没有）
@@ -315,29 +298,6 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
     val scope = rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(DetailTab.OVERVIEW.ordinal) }
     var menuOpen by remember { mutableStateOf(false) }
-    // 导出构建包：这局不是 main 构建的才给这个条目，二次确认后导出配置档案包
-    var exportCoreConfirm by remember { mutableStateOf(false) }
-    if (exportCoreConfirm) {
-        AlertDialog(
-            onDismissRequest = { exportCoreConfirm = false },
-            title = { Text(locale.str(R.string.lib_export_build_core)) },
-            text = {
-                Text(locale.str(R.string.lib_export_build_core_confirm),
-                    style = MaterialTheme.typography.bodyMedium)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    exportCoreConfirm = false
-                    if (titleId.isNotBlank()) onExportBuildCore?.invoke(titleId, detailState.builtCoreFolder)
-                }) { Text(locale.str(R.string.common_export)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { exportCoreConfirm = false }) {
-                    Text(locale.str(R.string.common_cancel))
-                }
-            },
-        )
-    }
     // 分页各自保留滚动位置：切回去时不从头开始
     val overviewScroll = rememberPageScroll()
     val runScroll = rememberPageScroll()
@@ -814,27 +774,6 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                                         text = { Text(locale.str(R.string.lib_apk_export_action)) },
                                         leadingIcon = { Icon(Icons.Filled.Android, null, Modifier.size(18.dp)) },
                                         onClick = { menuOpen = false; askExportApk() },
-                                    )
-                                }
-                                // 这局不是 main 构建的：把它用的构建包导成配置档案包（随导出区一起隐藏，port-nx2a-app-shell D3）
-                                if (PLAYER_BOUND_AREAS_VISIBLE && detailState.builtCoreFolder.isNotEmpty() && onExportBuildCore != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(locale.str(R.string.lib_export_build_core)) },
-                                        leadingIcon = { Icon(Icons.Filled.IosShare, null, Modifier.size(18.dp)) },
-                                        onClick = { menuOpen = false; exportCoreConfirm = true },
-                                    )
-                                }
-                                // 重建运行库再进游戏：拉起的是内嵌 player，入口随 player 隐藏（port-nx2a-app-shell D3），待 S2Arm 对应物接入后恢复
-                                if (PLAYER_BOUND_AREAS_VISIBLE) {
-                                    DropdownMenuItem(
-                                        text = { Text(locale.str(R.string.lib_rebuild_runtime_action)) },
-                                        leadingIcon = { Icon(Icons.Filled.Build, null, Modifier.size(18.dp)) },
-                                        onClick = {
-                                            menuOpen = false
-                                            val p = ported
-                                            if (p == null) actions.onToast(locale.str(R.string.lib_artifact_missing))
-                                            else onRebuildRequest(p.pack, e.label)
-                                        },
                                     )
                                 }
                                 if (!cacheLocked && !e.isImported) {

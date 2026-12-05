@@ -34,31 +34,21 @@ object EnvCheck {
      * limit on the app's child processes is the third - a hint, not a failure, so it only colours a chip that
      * would otherwise be green.
      *
-     * The firmware is a fourth, the same kind of hint: it is optional (only a game that reads the console's
-     * system data needs it), so a missing one is amber, not red - the app works without it.
-     *
-     * The game profiles are a fifth, and the same kind of hint: the app does not carry them (they are half a
-     * gigabyte of shader tables), so a player who has not imported a package has none of them - and a port
-     * without a profile is a blind guess. The chip says so instead of staying green: a player who updated the
-     * app has to learn that something is missing.
+     * 固件与游戏档案两项判定已删（prune-porter-residue 1.1，由 rebrand-s2arm-builder 轮提前完成）：
+     * 固件全套删除（oneclick 不消费），游戏档案的在线更新与导入删除——胶囊从此只看环境、keys
+     * 与子进程限制，就绪即绿。
      *
      * @param phantom the limit's state, null when it has not been read yet: the chip must not flash amber
      *   while the answer is still on its way
-     * @param firmwareImported whether the machine's firmware has been imported
-     * @param profilesImported whether the player has imported a package of game profiles
      */
     fun chip(
         envReady: Boolean,
         keysOk: Boolean,
         phantom: PhantomCheck.Status? = null,
-        firmwareImported: Boolean = true,
-        profilesImported: Boolean = true,
         preparing: Boolean = false,
     ): Chip = when {
         preparing -> Chip.PREPARING
         !envReady || !keysOk -> Chip.NOT_READY
-        !firmwareImported -> Chip.HINT
-        !profilesImported -> Chip.HINT
         phantom == PhantomCheck.Status.ON || phantom == PhantomCheck.Status.UNKNOWN -> Chip.HINT
         else -> Chip.READY
     }

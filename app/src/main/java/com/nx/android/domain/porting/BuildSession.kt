@@ -1,7 +1,5 @@
 package com.nx.android.domain.porting
 
-import com.nx.android.domain.GameConfig
-
 /** One accepted build attempt. Paths are private app paths; the ID is stable for late callbacks and navigation. */
 data class BuildSession(
     val id: String,
@@ -10,7 +8,6 @@ data class BuildSession(
     val output: String,
     val startedAt: Long,
     val seconds: Long = 0,
-    val config: GameConfig? = null,
     val stage: String = "",
     val progress: Float = 0f,
     val legacy: Boolean = false,

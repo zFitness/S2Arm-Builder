@@ -58,7 +58,7 @@ internal fun previewState(
 internal fun previewActions() = OnboardingActions(
     onNext = {},
     onBack = {},
-    onOpenLibrary = {},
+    onOpenBuilds = {},
     onAskStorage = {},
     onAskBattery = {},
     onUnpack = {},
