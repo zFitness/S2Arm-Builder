@@ -17,6 +17,8 @@
 #   tool/s2a/               the S2Arm source tree (pack/, runtime/, android/tools, ...; no compat/tree)
 #   tool/s2a/Binaries/Android/engine/    the prebuilt universal app (debug-signed universal-unsigned.apk, identity.json)
 #   tool/s2a/Binaries/Prepare/rewriter/  the C rewriter (linux-arm64, prebuilt) + the .source sidecar
+#   tool/s2a/Binaries/Prepare/dsh_vklib/ the Vulkan lib tool (framework-dependent AppHost + dll) +
+#                                        libdsx.so (glibc) + .src_digest/.vkfpv (on-device-offline-shaders P1)
 #   tool/nx_unpack/         nx_unpack publish dir (linux-arm64, framework-dependent)
 #   tool/bin/               zstd, xxd (the rootfs has neither; both run on the rootfs's libraries)
 #   tool/tools/             patch_interp.py, fix_globalization.py
@@ -539,7 +541,10 @@ marker = "    'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP', 'USER
 add = ("    # the builder app's guest (no chroot): the rootfs python needs these to start at all\n"
        "    'LD_LIBRARY_PATH', 'PERL5LIB', 'PYTHONPATH', 'S2A_PY', 'S2A_PYTHON',\n"
        "    'S2A_NX_UNPACK', 'S2A_ANDROID_ENGINE', 'S2A_MEM_TOTAL_GB', 'S2A_MEM_AVAIL_MB',\n"
-       "    'S2A_ANDROID_DEBUG_BUILD',\n")
+       "    'S2A_ANDROID_DEBUG_BUILD',\n"
+       "    # the direct-shader translation library (on-device-offline-shaders P1): stage_direct.sh /\n"
+       "    # direct_lib.py take DSX_LIB over building graphics/dsx in the guest\n"
+       "    'DSX_LIB',\n")
 assert marker in s, 'BUILD_ENV_ALLOWED marker not found'
 assert add not in s
 open(p, 'w', encoding='utf-8').write(s.replace(marker, add + marker, 1))
@@ -625,6 +630,45 @@ assert got is not None, "rewriter bundled() 未命中（.source 指纹或位置�
 assert got == want, f"rewriter bundled() 指错: {got} != {want}"
 print("   rewriter bundled() 自验通过:", got)
 PY
+# dsh_batch.src_digest 的载荷副本补丁：S2A.DshVkLib 的 ProjectReference 闭包伸进 compat/，而载荷
+# 不带 compat（裁剪）——不补则 guest 里 prebuilt() 摘要现算必炸（FileNotFoundError → OSError →
+# None → need_prebuilt() 红），预编件永远命中不了。守卫跳过缺失工程；.src_digest 旁注由
+# prebuilt_vklib.sh 按同一 archive 清单 + 同一补丁算出，两边同一函数同一文件集才相等。
+python3 "$ROOT/packaging/payload-tools/patch_dsh_digest.py" \
+    "$work/tool/s2a/translator/dsh_batch.py" || { echo "dsh_batch 摘要守卫补丁失败" >&2; exit 1; }
+
+# on-device-offline-shaders P1（Binaries/Prepare/dsh_vklib）：直连库工具内置件，packaging/prebuilt_vklib.sh
+# 按 S2ARM_REF 同一份源码预编：framework-dependent AppHost + dsh_vklib.dll（含依赖 dll）+ libdsx.so
+# （glibc，载荷 runtime dlopen 它）+ .src_digest + .vkfpv。v0.7.0 的 dsh_vklib.py 查找口径原样生效
+# （prebuilt() 认目录下名为 dsh_vklib 的文件 + .src_digest 相同；fp() 读 .vkfpv），AppHost 走 nx_unpack
+# 同一条 patch_interp + DOTNET_ROOT 机制，guest 不需要任何补丁。组装期自验照 rewriter 口径：
+# 摘要由暂存树自己的 dsh_vklib.py 现算对拍；prebuilt()/fp() 真命中（guest 同路径，不碰 dotnet）；
+# dll 再由宿主 dotnet 真跑 --fp 出 16 hex——摘要钉的是源码不是 dll 本体，二进制级自检只在这里有。
+VK_DIR=$work/tool/s2a/Binaries/Prepare/dsh_vklib
+cp -R "$PREBUILT_VKLIB" "$VK_DIR"
+chmod 755 "$VK_DIR/dsh_vklib" "$VK_DIR/libdsx.so"
+VK_DIGEST=$(python3 -I "$work/tool/s2a/graphics/tools/direct/vklib/dsh_vklib.py" --src-digest) \
+    || { echo "暂存树算不出 dsh_vklib 源摘要" >&2; exit 1; }
+[[ $VK_DIGEST == $(cat "$VK_DIR/.src_digest") ]] \
+    || { echo "dsh_vklib 内置件与载荷源树不符（树 $VK_DIGEST vs 预编 $(cat "$VK_DIR/.src_digest")）：重跑 packaging/prebuilt_vklib.sh" >&2; exit 1; }
+VKFPV=$(cat "$VK_DIR/.vkfpv")
+[[ $VKFPV =~ ^[0-9a-f]{16}$ ]] || { echo "dsh_vklib .vkfpv 不是 16 hex: '$VKFPV'" >&2; exit 1; }
+S2A_PREBUILT_TOOLS=$work/tool/s2a/Binaries/Prepare python3 -I - "$work/tool/s2a" "$VKFPV" <<'PY'
+import importlib.util, sys
+root, want = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("s2a_dsh_vklib", root + "/graphics/tools/direct/vklib/dsh_vklib.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+pb = m.prebuilt()
+assert pb is not None, "dsh_vklib prebuilt() 未命中（digest / AppHost 文件不对）"
+assert pb[1] == root + "/Binaries/Prepare/dsh_vklib", f"dsh_vklib prebuilt() 指错: {pb[1]}"
+assert m.fp() == want, f"dsh_vklib fp() != .vkfpv"
+print("   dsh_vklib prebuilt()/fp() 自验通过:", pb[0])
+PY
+HOST_DOTNET=$(bash "$REFREPO/android/cs/build.sh" --print-dotnet | tail -1)
+VK_FP=$(cd "$VK_DIR" && env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$HOST_DOTNET" dsh_vklib.dll --fp)
+[[ $VK_FP =~ ^[0-9a-f]{16}$ ]] || { echo "宿主 dotnet 跑不动内置 dsh_vklib.dll --fp: '$VK_FP'" >&2; exit 1; }
+echo "   内置 dsh_vklib.dll 宿主 dotnet --fp -> $VK_FP"
 # ...and it must STILL hit after the device's guest_fix pass: guest_fix rewrites shebangs in the tool
 # tree (skipping runtime/rewriter by contract) — simulate that pass on a copy of the staged tree and
 # re-prove bundled(). A regression here strands the rewriter on the device, not in this build.
@@ -636,7 +680,8 @@ from pathlib import Path
 sys.path.insert(0, "packaging/payload-tools")
 import guest_fix
 root, tool = Path(sys.argv[1]), Path(sys.argv[2])
-n = guest_fix.fix_shebangs(root, [tool / "s2a"], skip=(tool / "s2a" / "runtime" / "rewriter",))
+n = guest_fix.fix_shebangs(root, [tool / "s2a"], skip=(tool / "s2a" / "runtime" / "rewriter",
+                                                       tool / "s2a" / "graphics" / "tools" / "direct" / "vklib"))
 print(f"   guest_fix 模拟（tool/s2a）: {n} shebangs rewritten")
 PY
 S2A_PREBUILT_TOOLS=$SIM/tool/s2a/Binaries/Prepare python3 - "$SIM/tool/s2a" <<'PY'
@@ -650,6 +695,17 @@ got = rw.bundled()
 want = (root / "Binaries/Prepare/rewriter/s2a-rewrite").resolve()
 assert got is not None and got == want, f"guest_fix 后 rewriter bundled() 失配: {got}"
 print("   guest_fix 后 rewriter bundled() 仍命中 ✓")
+PY
+S2A_PREBUILT_TOOLS=$SIM/tool/s2a/Binaries/Prepare python3 -I - "$SIM/tool/s2a" "$VKFPV" <<'PY'
+import importlib.util, sys
+root, want = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("s2a_dsh_vklib", root + "/graphics/tools/direct/vklib/dsh_vklib.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+pb = m.prebuilt()
+assert pb is not None and pb[1] == root + "/Binaries/Prepare/dsh_vklib", f"guest_fix 后 dsh_vklib prebuilt() 失配: {pb}"
+assert m.fp() == want, "guest_fix 后 dsh_vklib fp() != .vkfpv"
+print("   guest_fix 后 dsh_vklib prebuilt()/fp() 仍命中 ✓")
 PY
 rm -rf "$SIM"
 # engine.json for engine_snap(): the git-object keys, computed here with the Mac's git (the payload has no .git)

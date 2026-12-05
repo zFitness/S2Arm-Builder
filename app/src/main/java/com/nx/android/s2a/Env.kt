@@ -70,6 +70,9 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
             "S2A_NX_UNPACK" to paths.nxUnpack.absolutePath,
             // the launcher's prebuilt tools (romfs_index, tzdata): no dotnet build / make in the guest
             "S2A_PREBUILT_TOOLS" to "${paths.tool}/s2a/Binaries/Prepare",
+            // the direct-shader translation library (glibc, prebuilt in the payload; on-device-offline-shaders
+            // P1): stage_direct.sh / direct_lib.py take DSX_LIB over building graphics/dsx in the guest
+            "DSX_LIB" to "${paths.tool}/s2a/Binaries/Prepare/dsh_vklib/libdsx.so",
             // the guest cannot read the host's memory size the macOS way (sysctl hw.memsize);
             // /proc/meminfo works, and this is the sanctioned override (tools/cores.sh)
             "S2A_MEM_TOTAL_GB" to run {

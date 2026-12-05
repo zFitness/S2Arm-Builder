@@ -37,7 +37,7 @@ REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
 SYSROOT=${S2A_DSX_SYSROOT:-${HOME}/mygitworks/nx2android/tools/arm64-sysroot}
 CLANG=${S2A_DSX_CLANG:-/opt/homebrew/opt/llvm/bin}           # full LLVM (Apple clang has no linux target)
 OUT=${S2A_PREBUILT_VKLIB_OUT:-/tmp/s2a-vklib-prebuilt}
-STAGE=$OUT/dsh_vklib
+PAYLOAD_TOOLS=$(cd "$(dirname "$0")/payload-tools" && pwd -P)
 
 # ---- source snapshot -----------------------------------------------------------------------
 if [[ ! -d $SRC/.git ]] || [[ $(git -C "$SRC" rev-parse HEAD 2>/dev/null) != "$REF" ]]; then
@@ -46,6 +46,11 @@ if [[ ! -d $SRC/.git ]] || [[ $(git -C "$SRC" rev-parse HEAD 2>/dev/null) != "$R
     git -C "$SRC" checkout -q --detach "$REF"
 fi
 [[ $(git -C "$SRC" rev-parse HEAD) == "$REF" ]] || { echo "源快照不对: $SRC" >&2; exit 1; }
+# /tmp 是 /private/tmp 的符号链接：DshXfp/VkFp 的哈希任务按 StartsWith(root) 收文件，工程目录与
+# 文件列表必须同一前缀写法（实测混用报「翻译器指纹输入不在仓库里」）。OUT 同理（mktemp 类路径都走真名）。
+SRC=$(cd "$SRC" && pwd -P)
+OUT=$(mkdir -p "$OUT" && cd "$OUT" && pwd -P)
+STAGE=$OUT/dsh_vklib
 
 DOTNET=$(bash "$SRC/android/cs/build.sh" --print-dotnet | tail -1)
 [[ -x $DOTNET ]] || { echo "no dotnet from android/cs/build.sh --print-dotnet" >&2; exit 1; }
@@ -53,9 +58,11 @@ DN_ENV=(DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SYSTEM_GLOBALIZATIO
 echo ">> dotnet: $DOTNET / ref: $REF"
 
 # ---- ① dsh_vklib publish (framework-dependent, linux-arm64) ---------------------------------
+# -m:1：并行 publish 下 ref 程序集重生成与依赖工程编译有窗口竞态（实测 CS0006: Metadata file
+#   'obj/Release/net10.0/ref/Ryujinx.Common.dll' could not be found）；工程图很小，串行换确定性。
 rm -rf "$OUT/publish" "$OUT/dsx" && mkdir -p "$OUT/publish"
 env "${DN_ENV[@]}" "$DOTNET" publish "$SRC/graphics/tools/direct/vklib/S2A.DshVkLib.csproj" \
-    -c Release -r linux-arm64 --no-self-contained -o "$OUT/publish" -nologo -v q \
+    -c Release -r linux-arm64 --no-self-contained -m:1 -o "$OUT/publish" -nologo -v q \
     || { echo "dsh_vklib publish 失败" >&2; exit 1; }
 for f in dsh_vklib dsh_vklib.dll dsh_vklib.runtimeconfig.json dsh_vklib.deps.json; do
     [[ -e $OUT/publish/$f ]] || { echo "publish 缺 $f" >&2; exit 1; }
@@ -63,8 +70,21 @@ done
 file "$OUT/publish/dsh_vklib" | grep -q "ELF 64-bit LSB.*ARM aarch64" \
     || { echo "AppHost 不是 linux aarch64 ELF: $(file "$OUT/publish/dsh_vklib")" >&2; exit 1; }
 
-# ---- ② sidecars from the same tree (the guest runs the same two scripts) --------------------
-V=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC/graphics/tools/direct/vklib/dsh_vklib.py" --src-digest)
+# ---- ② sidecars ------------------------------------------------------------------------------
+# .src_digest 按载荷实际携带的源码集算：guest 的 prebuilt() 用载荷里那份（无 compat/）源码树 +
+# 同一个守卫补丁算摘要——发版侧必须同一文件集同一函数才相等。VkFp.V / Xfp 与载荷裁剪无关
+# （输入都是具体列出的文件），仍按完整 clone 现算（bundle_engine 同口径）。
+if [[ -z ${S2A_PAYLOAD_ARCHIVE:-} ]]; then
+    S2A_PAYLOAD_ARCHIVE="pack runtime android tools launchers graphics translator services"
+fi
+PRUNE_DIRS="android/tests launchers/macos launchers/windows graphics/nvn/tests graphics/tools/direct/tests"
+#   ↑ 与 build_payload.sh 的 s2a 源裁剪清单一致（文件集变 = 摘要变；漂移由组装期摘要对拍当场红）
+rm -rf "$OUT/dstree" && mkdir -p "$OUT/dstree"
+git -C "$SRC" archive "$REF" $S2A_PAYLOAD_ARCHIVE | tar -x -C "$OUT/dstree"
+for d in $PRUNE_DIRS; do rm -rf "$OUT/dstree/$d"; done
+python3 "$PAYLOAD_TOOLS/patch_dsh_digest.py" "$OUT/dstree/translator/dsh_batch.py" \
+    || { echo "dstree 摘要守卫补丁失败" >&2; exit 1; }
+V=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$OUT/dstree/graphics/tools/direct/vklib/dsh_vklib.py" --src-digest)
 D=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC/graphics/tools/direct/vklib/dsh_vklib.py" fp)
 [[ $V =~ ^[0-9a-f]{64}$ ]] || { echo "src_digest 不像 sha256: '$V'" >&2; exit 1; }
 [[ $D =~ ^[0-9a-f]{16}$ ]] || { echo "VkFp.V 不是 16 hex: '$D'" >&2; exit 1; }
@@ -82,10 +102,14 @@ COMMON=(--target=aarch64-linux-gnu --sysroot=$SYSROOT
         -isystem $SYSROOT/usr/include/aarch64-linux-gnu)
 [[ -d $SYSROOT/usr/include/c++/14 && -e $SYSROOT/usr/lib/gcc/aarch64-linux-gnu/14/crtbeginS.o ]] \
     || { echo "sysroot 缺 Debian C++ 头 / GCC-14 安装: $SYSROOT" >&2; exit 1; }
-make -s -j"$(getconf _NPROCESSORS_ONLN)" -C "$SRC/graphics/dsx" ROOT="$SRC" SRCDIR="$SRC/graphics/dsx" \
-    OUT="$OUT/dsx" CC="$CLANG/clang ${COMMON[*]}" CXX="$CLANG/clang++ ${COMMON[*]} -fuse-ld=lld" \
-    "$OUT/dsx/linux/libdsx.so" 2>&1 | grep -v "unused during compilation" \
-    || { echo "libdsx.so 交叉编译失败" >&2; exit 1; }
+# 日志落文件再核退出码：不把 make 接进 grep 管道（全静默的成功 make 会让 grep -v 退出 1，pipefail 误判失败）
+if ! make -s -j"$(getconf _NPROCESSORS_ONLN)" -C "$SRC/graphics/dsx" ROOT="$SRC" SRCDIR="$SRC/graphics/dsx" \
+        OUT="$OUT/dsx" CC="$CLANG/clang ${COMMON[*]}" CXX="$CLANG/clang++ ${COMMON[*]} -fuse-ld=lld" \
+        "$OUT/dsx/linux/libdsx.so" > "$OUT/dsx_build.log" 2>&1; then
+    grep -v "unused during compilation" "$OUT/dsx_build.log" | tail -8 >&2
+    echo "libdsx.so 交叉编译失败（全文 $OUT/dsx_build.log）" >&2
+    exit 1
+fi
 
 # ---- ④ stage the payload dir (whole publish output minus pdbs, + sidecars + libdsx) ---------
 rm -rf "$STAGE" && mkdir -p "$STAGE"
@@ -111,18 +135,18 @@ done
 
 # guest lookup paths, on the staged dir with the staged tree (what the guest will do):
 #   prebuilt() must hit (digest match + AppHost file present) and fp() must read .vkfpv
-S2A_PREBUILT_TOOLS="$OUT" PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC" "$D" <<'PY'
+S2A_PREBUILT_TOOLS="$OUT" PYTHONDONTWRITEBYTECODE=1 python3 -I - "$OUT/dstree" "$D" "$STAGE" <<'PY'
 import importlib.util, sys
-root, want = sys.argv[1], sys.argv[2]
+root, want, stage = sys.argv[1], sys.argv[2], sys.argv[3]
 spec = importlib.util.spec_from_file_location("s2a_dsh_vklib", root + "/graphics/tools/direct/vklib/dsh_vklib.py")
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 pb = m.prebuilt()
 assert pb is not None, "prebuilt() 未命中（digest / AppHost 文件不对）"
-assert pb[1] == root + "/dsh_vklib", f"prebuilt() 指错: {pb[1]}"
+assert pb[1] == stage, f"prebuilt() 指错: {pb[1]} != {stage}"
 got = m.fp()
 assert got == want, f"fp() = {got}, .vkfpv 是 {want}"
-print(f"   prebuilt() -> {pb[0]}\n   fp() -> {got}（读 .vkfpv，不碰 dotnet）")
+print(f"   prebuilt() -> {pb[0]}\n   fp() -> {got}（读 .vkfpv，不碰 dotnet；导入的是补丁后载荷树，guest 同路径）")
 PY
 
 # bundle_engine 同口径对拍（launchers/macos/bundle_engine.py 436-449）：
@@ -133,6 +157,6 @@ GOT=$(cd "$STAGE" && env "${DN_ENV[@]}" "$DOTNET" dsh_vklib.dll --fp)
 [[ $GOT == "$WANT" ]] || { echo "内置件自报指纹 $GOT != 源码合算 $WANT（bundle_engine 口径）" >&2; exit 1; }
 echo "   dsh_vklib --fp -> $GOT = vk_want ✓"
 
-rm -rf "$OUT/publish" "$OUT/dsx" "$OUT/digest.txt" "$OUT/vkfpv.txt" "$OUT/vkfpv.err" "$OUT/xfp.txt"
+rm -rf "$OUT/publish" "$OUT/dsx" "$OUT/dstree" "$OUT/dsx_build.log" "$OUT/digest.txt" "$OUT/vkfpv.txt" "$OUT/vkfpv.err" "$OUT/xfp.txt"
 du -sh "$STAGE"
 echo ">> staged: $STAGE"

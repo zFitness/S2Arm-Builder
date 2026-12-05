@@ -85,11 +85,14 @@ def main():
     links = fix_symlinks(root)
     # the S2Arm tree too: its helper scripts (tools/bin/timeout is perl, pack/*.sh are bash,
     # graphics tools are env-python) are exec'd by PATH with absolute shebangs — except
-    # runtime/rewriter: the prebuilt rewriter's .source sidecar fingerprints those exact bytes
-    # (pack/rewriter.py source_digest()); a rewritten shebang would strand the prebuilt binary,
-    # and every script there is started through an explicit python anyway.
+    # runtime/rewriter and graphics/tools/direct/vklib: those dirs are fingerprinted by a sidecar
+    # the payload ships (pack/rewriter.py source_digest(); dsh_vklib's .src_digest = the staged
+    # tree's dsh_batch.src_digest) — a rewritten shebang would change the bytes behind the
+    # fingerprint and strand the prebuilt tool. Every script in both is started through an
+    # explicit python (never exec'd by its own shebang), so leaving them is safe.
     shebangs = fix_shebangs(root, [root / 'usr/bin', root / 'usr/sbin', tool / 'bin', tool / 's2a'],
-                            skip=(tool / 's2a' / 'runtime' / 'rewriter',))
+                            skip=(tool / 's2a' / 'runtime' / 'rewriter',
+                                  tool / 's2a' / 'graphics' / 'tools' / 'direct' / 'vklib'))
     print(f'guest_fix: {links} symlinks relativized, {shebangs} shebangs rewritten')
 
 
