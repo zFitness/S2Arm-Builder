@@ -35,7 +35,7 @@ S2ARM_REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
 # 4b0f4c42），app 侧按 change swap-delivery-to-two-piece 迁移。后续同步上游：改这里 + 重走
 # on-device-offline-shaders 偏差 1 的锚点清单（roots.sh 三补丁 / BUILD_ENV_ALLOWED marker /
 # 裁剪保留面 / REQ_SDK / engine.json 阶段键）。
-S2ARM_REF=${S2ARM_REF:-134f7c8f335fef6f495d4e9cec6febe06e4c7868}   # = v0.7.0（上游首个 0.7 发版；2026-12-05 用户拍板升级测试。锚点清单已走查：BUILD_ENV_ALLOWED marker/roots.sh 三补丁锚/REQ_SDK 10.0.403/裁剪面/adapter.deliver 签名 全部原样）
+S2ARM_REF=${S2ARM_REF:-61b2c85df78c531f0dd92ae62286f5286cde93ec}   # = v0.7.1（2026-12-05 发版轮：9 文件 +70/−13，可编程混合黑块热修 #2253。锚点清单已走查：BUILD_ENV_ALLOWED marker/roots.sh 三补丁锚/stage_extract.sh shm 锚/patch_dsh_digest.py 闭包假设/make_pack entries_from_root LibPack 规则/REQ_SDK 10.0.403/engine 侧 BootContract 全部原样，补丁锚零漂移）
 S2A_ENGINE=${S2A_ENGINE:-/tmp/s2a-engine}
 S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}

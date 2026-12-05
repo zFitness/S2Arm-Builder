@@ -31,7 +31,7 @@
 # on the device (P2).
 set -euo pipefail
 
-REF=${S2ARM_REF:-134f7c8f335fef6f495d4e9cec6febe06e4c7868}   # = v0.7.0, same pin as build_payload.sh
+REF=${S2ARM_REF:-61b2c85df78c531f0dd92ae62286f5286cde93ec}   # = v0.7.1, same pin as build_payload.sh
 SRC=${S2A_SRC:-/tmp/s2a-070-src}                             # read-only working copy (shared clone)
 REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
 SYSROOT=${S2A_DSX_SYSROOT:-${HOME}/mygitworks/nx2android/tools/arm64-sysroot}

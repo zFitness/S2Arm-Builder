@@ -124,10 +124,10 @@ android {
         targetSdk = 28
         // The version the release's tag carries, without the "v": v0.3.0-alpha02 -> 0.3.0-alpha02. The update
         // check compares the two, so the app can tell which release is newer than the one running.
-        // gpu-driver-select 收尾（release-channels design「版本方案」）：builder 定版跟随载荷 v0.7.0，
+        // gpu-driver-select 收尾（release-channels design「版本方案」）：builder 定版跟随载荷 v0.7.1，
         // 0.4.1-alpha06（上游搬运时代的版本线）到此为止。
-        versionCode = 29
-        versionName = "0.7.0"
+        versionCode = 30
+        versionName = "0.7.1"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
