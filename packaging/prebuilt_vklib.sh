@@ -128,9 +128,11 @@ chmod 755 "$STAGE/dsh_vklib" "$STAGE/libdsx.so"
 # PermissionError，整条直连链在手机上永远「离线 0 支、运行时首遇现编」。
 # 桌面三平台都有可写的共享内存目录，引擎代码本身没错；补这块 = 给 guest 环境补上桌面已有的
 # 前提：LD_PRELOAD 这一个 .so，把 /dev/shm 下的一切路径改写到 S2A_SHM_DIR（App 私有可写目录）。
-# S2A_SHM_DIR 未设时 .so 完全不干预（开发机无害）。sem_open / shm_open 不能转发给 glibc
-# （它无条件再加 /dev/shm 前缀），在 shim 里按 glibc 同款布局自实现：S2A_SHM_DIR 下的文件
-# MAP_SHARED + pshared 信号量（futex 打在共享映射上，不要求 tmpfs）。
+# 挂载面终态：只罩抽取段 Python 进程树（stage_extract.sh 补丁是唯一挂载点）——NativeAOT/dotnet
+# 进程预载会段错误（nx_unpack --inspect 真机实测，根因未查），不要扩到其它阶段。S2A_SHM_DIR
+# 未设时全部转发真 glibc 函数（零干预，开发机无害）；设了才改写——sem_open / shm_open 不能经
+# glibc 改写（它无条件再加 /dev/shm 前缀），在 shim 里按 glibc 同款布局自实现：S2A_SHM_DIR 下的
+# 文件 MAP_SHARED + pshared 信号量（futex 打在共享映射上，不要求 tmpfs）。
 SHMSRC=$(cd "$(dirname "$0")/shmredirect" && pwd -P)/libshmredirect.c
 [[ -f $SHMSRC ]] || { echo "缺 shim 源码: $SHMSRC" >&2; exit 1; }
 rm -rf "$OUT/shmredirect" && mkdir -p "$OUT/shmredirect"
@@ -143,10 +145,14 @@ file "$OUT/shmredirect/libshmredirect.so" | grep -q "ELF 64-bit LSB shared objec
     || { echo "libshmredirect.so 不是 aarch64 ELF shared object" >&2; exit 1; }
 NEED=$("$CLANG/llvm-readelf" -d "$OUT/shmredirect/libshmredirect.so" | grep -c "NEEDED.*libc\.so\.6")
 [[ $NEED == 1 ]] || { echo "libshmredirect.so 动态依赖不对（只许 libc）" >&2; exit 1; }
-for sym in sem_open sem_unlink shm_open shm_unlink; do
+for sym in open open64 openat creat unlink unlinkat stat lstat fstatat access faccessat \
+           mkdir mkdirat sem_open sem_unlink shm_open shm_unlink; do
     "$CLANG/llvm-nm" -D --defined-only "$OUT/shmredirect/libshmredirect.so" | grep -q " $sym\$" \
         || { echo "libshmredirect.so 缺导出: $sym" >&2; exit 1; }
 done
+# 源码↔二进制一致性旁注（vklib .src_digest 同模式）：.src_digest = shim 源文件 sha256，
+# build_payload.sh 组装期对拍仓库现值——源码改了没重编，红在组装不上手机。
+shasum -a 256 "$SHMSRC" | awk '{print $1}' > "$OUT/shmredirect/.src_digest"
 chmod 755 "$OUT/shmredirect/libshmredirect.so"
 
 # ---- ⑥ verify (all red here = stop, nothing ships) ------------------------------------------

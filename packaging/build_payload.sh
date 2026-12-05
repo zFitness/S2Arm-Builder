@@ -42,8 +42,10 @@ PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
 # on-device-offline-shaders P1 的预编内置件目录（packaging/prebuilt_vklib.sh 的产物）
 PREBUILT_VKLIB=${S2A_PREBUILT_VKLIB:-/tmp/s2a-vklib-prebuilt/dsh_vklib}
 # /dev/shm 重定向 shim（同脚本第 ⑤ 节）：安卓 /dev/shm root:root 0000，glibc POSIX 具名信号量与
-# Python multiprocessing / .NET 具名同步都要它——抽取阶段 shader_split / nxsh_extract 开工即死，
-# 直连库永远「离线 0 支」。LD_PRELOAD 载入后按 S2A_SHM_DIR 改写 /dev/shm 路径；未设时零干预。
+# Python multiprocessing 共享内存堆都要它——抽取阶段 shader_split / nxsh_extract 开工即死，
+# 直连库永远「离线 0 支」。只罩抽取段 Python 进程树（stage_extract.sh 补丁是唯一挂载点；
+# NativeAOT/dotnet 进程预载会段错误，不要扩到其它阶段）。LD_PRELOAD 载入后按 S2A_SHM_DIR
+# 改写 /dev/shm 路径；未设时全部转发真 glibc 函数，零干预。
 PREBUILT_SHM=${S2A_PREBUILT_SHM:-/tmp/s2a-vklib-prebuilt/shmredirect}
 ASSETS=$ROOT/app/src/main/assets
 
@@ -58,7 +60,7 @@ for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-lin
          "$PREBUILT_VKLIB/dsh_vklib" "$PREBUILT_VKLIB/dsh_vklib.dll" \
          "$PREBUILT_VKLIB/dsh_vklib.runtimeconfig.json" "$PREBUILT_VKLIB/dsh_vklib.deps.json" \
          "$PREBUILT_VKLIB/.src_digest" "$PREBUILT_VKLIB/.vkfpv" "$PREBUILT_VKLIB/libdsx.so" \
-         "$PREBUILT_SHM/libshmredirect.so" \
+         "$PREBUILT_SHM/libshmredirect.so" "$PREBUILT_SHM/.src_digest" \
          "$ROOT/design/logo-universal.png"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done
@@ -722,6 +724,12 @@ assert b[:4] == b'\x7fELF' and b[4] == 2 and b[5] == 1, 'ELF 头不对（要 64 
 assert struct.unpack_from('<H', b, 18)[0] == 183, 'EM_AARCH64 才对'
 print('   libshmredirect.so 就位（aarch64 ELF shared object）')
 PY
+# 源码↔二进制一致性闸（对拍 vklib .src_digest 模式）：.src_digest = 预编时的 shim 源 sha256
+# （prebuilt_vklib.sh ⑤ 产出），与仓库现值不一致 = 源码改了没重编 → 红在组装，不上手机。
+SHM_SRC_DIGEST=$(shasum -a 256 "$ROOT/packaging/shmredirect/libshmredirect.c" | awk '{print $1}')
+[[ $SHM_SRC_DIGEST == "$(cat "$PREBUILT_SHM/.src_digest")" ]] \
+    || { echo "libshmredirect.so 预编件与源码不符（预编 $(cat "$PREBUILT_SHM/.src_digest") vs 现算 $SHM_SRC_DIGEST）：重跑 packaging/prebuilt_vklib.sh" >&2; exit 1; }
+echo "   libshmredirect .src_digest 对拍一致: ${SHM_SRC_DIGEST:0:16}…"
 echo "   内置 dsh_vklib.dll 宿主 dotnet --fp -> $VK_FP"
 # ...and it must STILL hit after the device's guest_fix pass: guest_fix rewrites shebangs in the tool
 # tree (skipping runtime/rewriter by contract) — simulate that pass on a copy of the staged tree and

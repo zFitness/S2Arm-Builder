@@ -15,14 +15,23 @@
  * Fix: when S2A_SHM_DIR is set in the environment, every path under /dev/shm (and every
  * POSIX named-semaphore / shm_open name, which glibc maps to /dev/shm/… internally) is
  * rewritten to that directory — an app-private, writable folder. Desktop semantics are
- * restored without touching any engine code. With S2A_SHM_DIR unset the shim is inert, so
+ * restored without touching any engine code. With S2A_SHM_DIR unset every intercepted
+ * call forwards to the real glibc function (dlsym RTLD_NEXT) — zero intervention — so
  * the same .so is harmless on development hosts.
  *
- * Scope: path-carrying libc entry points only (open/openat/creat/unlink/stat family/
- * access/mkdir + sem_open/sem_unlink/shm_open/shm_unlink). A shared-memory file does not
- * need tmpfs — glibc semaphores are futexes on a mapped file, and multiprocessing's heap
- * arenas are small — so an app-private ext4 directory behaves like /dev/shm for these
- * callers.
+ * Mount scope (终态，不要扩): this shim is mounted only in the extract-stage Python
+ * process tree — the stage_extract.sh payload patch is its sole mount point. Preloading
+ * it into NativeAOT / dotnet processes segfaults (nx_unpack --inspect, 真机实测; root
+ * cause not investigated): do NOT extend it to any other stage (the stage_direct /
+ * package trees never see it).
+ *
+ * Interposition: path-carrying libc entry points only (open/openat/creat/unlink/stat
+ * family/access/mkdir) are rewritten under /dev/shm and pass through untouched otherwise;
+ * sem_open/sem_unlink/shm_open/shm_unlink forward to the real glibc functions when
+ * S2A_SHM_DIR is unset and are self-implemented when it is set (see below). A
+ * shared-memory file does not need tmpfs — glibc semaphores are futexes on a mapped
+ * file, and multiprocessing's heap arenas are small — so an app-private writable
+ * directory (whatever filesystem it sits on) behaves like /dev/shm for these callers.
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -187,12 +196,13 @@ int mkdirat(int dirfd, const char *path, mode_t mode) {
 }
 
 /* ---- POSIX shared memory & named semaphores ----------------------------
- * sem_open/shm_open cannot be forwarded: glibc always prepends /dev/shm/sem.
- * (SHMDIR) to whatever name it receives, and its internal open is not
- * interposable. So both are implemented here against the same glibc layout:
- * a file under S2A_SHM_DIR mapped MAP_SHARED, the semaphore initialized
- * pshared (futexes on shared memory) — what glibc's own sem_open does
- * internally, only under a directory that is writable in this guest. */
+ * S2A_SHM_DIR unset: forward to the real glibc functions via dlsym(RTLD_NEXT) —
+ * zero intervention. Set: they cannot be redirected THROUGH glibc (it always
+ * prepends /dev/shm — SHMDIR — to whatever name it receives, and its internal
+ * open is not interposable), so both are implemented here against the same
+ * glibc layout: a file under S2A_SHM_DIR mapped MAP_SHARED, the semaphore
+ * initialized pshared (futexes on shared memory) — what glibc's own sem_open
+ * does internally, only under a directory that is writable in this guest. */
 
 sem_t *sem_open(const char *name, int oflag, ...) {
     static int (*real_open)(const char *, int, ...);
@@ -202,8 +212,24 @@ sem_t *sem_open(const char *name, int oflag, ...) {
         real_sem_init = (int (*)(void *, int, unsigned))dlsym(RTLD_NEXT, "sem_init");
         if (!real_open || !real_sem_init) { errno = ENOSYS; return (void *)-1; }
     }
+    /* S2A_SHM_DIR unset: forward to the real glibc sem_open — zero intervention. */
+    pthread_once(&g_once, init_dir);
+    if (!g_ready) {
+        static sem_t *(*real_sem_open)(const char *, int, ...);
+        if (!real_sem_open) {
+            real_sem_open = (sem_t *(*)(const char *, int, ...))dlsym(RTLD_NEXT, "sem_open");
+            if (!real_sem_open) { errno = ENOSYS; return (void *)-1; }
+        }
+        mode_t mode = 0; unsigned value = 0;
+        if (oflag & O_CREAT) {
+            va_list ap; va_start(ap, oflag);
+            mode = va_arg(ap, mode_t); value = va_arg(ap, unsigned);
+            va_end(ap);
+        }
+        return real_sem_open(name, oflag, mode, value);
+    }
     const char *p = remap_name(name, 1);
-    if (!p) p = name;                       /* S2A_SHM_DIR unset: same errno as before */
+    if (!p) { errno = EINVAL; return (void *)-1; }   /* g_ready but name malformed */
     mode_t mode = 0; unsigned value = 0;
     int excl = oflag & O_EXCL;
     if (oflag & O_CREAT) {
@@ -236,32 +262,64 @@ sem_t *sem_open(const char *name, int oflag, ...) {
 }
 
 int sem_unlink(const char *name) {
+    /* S2A_SHM_DIR unset: forward to the real glibc sem_unlink — zero intervention. */
+    pthread_once(&g_once, init_dir);
+    if (!g_ready) {
+        static int (*real_sem_unlink)(const char *);
+        if (!real_sem_unlink) {
+            real_sem_unlink = (int (*)(const char *))dlsym(RTLD_NEXT, "sem_unlink");
+            if (!real_sem_unlink) { errno = ENOSYS; return -1; }
+        }
+        return real_sem_unlink(name);
+    }
     static int (*real_unlink)(const char *);
     if (!real_unlink) {
         real_unlink = (int (*)(const char *))dlsym(RTLD_NEXT, "unlink");
         if (!real_unlink) { errno = ENOSYS; return -1; }
     }
     const char *r = remap_name(name, 1);
-    return real_unlink(r ? r : name);
+    if (!r) { errno = EINVAL; return -1; }   /* g_ready but name malformed */
+    return real_unlink(r);
 }
 
 int shm_open(const char *name, int oflag, mode_t mode) {
+    /* S2A_SHM_DIR unset: forward to the real glibc shm_open — zero intervention. */
+    pthread_once(&g_once, init_dir);
+    if (!g_ready) {
+        static int (*real_shm_open)(const char *, int, mode_t);
+        if (!real_shm_open) {
+            real_shm_open = (int (*)(const char *, int, mode_t))dlsym(RTLD_NEXT, "shm_open");
+            if (!real_shm_open) { errno = ENOSYS; return -1; }
+        }
+        return real_shm_open(name, oflag, mode);
+    }
     static int (*real_open)(const char *, int, ...);
     if (!real_open) {
         real_open = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
         if (!real_open) { errno = ENOSYS; return -1; }
     }
     const char *p = remap_name(name, 0);
-    if (!p) { errno = ENOENT; return -1; }
+    if (!p) { errno = EINVAL; return -1; }   /* g_ready but name malformed */
     return real_open(p, oflag | O_CLOEXEC | O_NOFOLLOW, mode);
 }
 
 int shm_unlink(const char *name) {
+    /* S2A_SHM_DIR unset: forward to the real glibc shm_unlink — zero intervention. */
+    pthread_once(&g_once, init_dir);
+    if (!g_ready) {
+        static int (*real_shm_unlink)(const char *);
+        if (!real_shm_unlink) {
+            real_shm_unlink = (int (*)(const char *))dlsym(RTLD_NEXT, "shm_unlink");
+            if (!real_shm_unlink) { errno = ENOSYS; return -1; }
+        }
+        return real_shm_unlink(name);
+    }
     static int (*real_unlink)(const char *);
     if (!real_unlink) {
         real_unlink = (int (*)(const char *))dlsym(RTLD_NEXT, "unlink");
         if (!real_unlink) { errno = ENOSYS; return -1; }
     }
     const char *r = remap_name(name, 0);
-    return real_unlink(r ? r : name);
+    if (!r) { errno = EINVAL; return -1; }   /* g_ready but name malformed */
+    return real_unlink(r);
 }
