@@ -972,6 +972,13 @@
     <string name="about_upstream_title">Upstream</string>
     <string name="about_upstream_value">jhaizhou-ops/S2Arm</string>
     <string name="about_footnote">Built on the phone, played in the universal app.</string>
+    <string name="about_cloud_drive_title">Cloud drive</string>
+    <string name="about_cloud_drive_tap">Tap to copy</string>
+    <string name="about_cloud_drive_copied">Cloud drive link copied</string>
+    <!-- 夸克网盘分享口令（关于页「网盘地址」行点一下整段进剪贴板）：App 分发数据而非界面文案，
+         原样逐字复制、不本地化，放 resources 单份存放（translatable="false"，与 app_name 同例），
+         不进 Kotlin 常量面 -->
+    <string name="about_cloud_drive_code" translatable="false">我用夸克网盘给你分享了「s2arm-builder」，点击链接或复制整段内容，打开「夸克网盘APP」即可获取。\n祄五闭诶七并词目是页斯汢\n/~913f3cmrvS~:/\n链接：https://pan.quark.cn/s/2ed3c3aed974</string>
     <string name="card_update">Update</string>
     <string name="lib_details_unavailable">No details for this record (delivery only)</string>
     <string name="builds_stamp_line">Build pipeline %1$s</string>

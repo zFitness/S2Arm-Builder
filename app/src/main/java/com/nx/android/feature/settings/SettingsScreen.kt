@@ -1,5 +1,7 @@
 package com.nx.android.feature.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.annotation.StringRes
@@ -109,9 +111,19 @@ fun SettingsScreen(ob: OnboardingState, update: UpdateViewModel,
                 }
             }
 
-            // 检查更新（UpdateVersion 已指 zFitness/S2Arm-Builder：releases 页为数据源）
+            // 检查更新（UpdateVersion 已指 zFitness/S2Arm-Builder：releases 页为数据源）；
+            // 网盘地址（迭代轮 i.12）：点一下整段夸克口令进剪贴板（口令不本地化，见 strings）
             GlassPanel(Modifier.fillMaxWidth()) {
-                UpdateCheckRow(update)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    UpdateCheckRow(update)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    InfoRow(title = stringResource(R.string.about_cloud_drive_title),
+                        value = stringResource(R.string.about_cloud_drive_tap),
+                        onClick = {
+                            copyCloudDrive(context, locale.str(R.string.about_cloud_drive_title))
+                            actions.onToast(locale.str(R.string.about_cloud_drive_copied))
+                        })
+                }
             }
 
             // 语言切换（拍板点名保留，从设置挪来）：换了立刻生效，整棵树读的资源换一份
@@ -175,4 +187,12 @@ private fun languageLabel(mode: AppLocale.Mode): String = when (mode) {
 /** 名片上的链接：设备上没有能开网页的应用就什么也不做（不报错，不挡这一页） */
 private fun openUrl(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+}
+
+/** 名片上的网盘行：整段夸克口令进剪贴板（玩家去夸克网盘 App 里粘贴提取）；写不进就安静过去 */
+private fun copyCloudDrive(context: Context, label: String) {
+    runCatching {
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(
+            ClipData.newPlainText(label, context.getString(R.string.about_cloud_drive_code)))
+    }
 }

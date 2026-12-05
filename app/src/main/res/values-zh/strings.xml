@@ -970,6 +970,9 @@
     <string name="about_upstream_title">上游</string>
     <string name="about_upstream_value">jhaizhou-ops/S2Arm</string>
     <string name="about_footnote">在手机上构建，在通用 App 里起局。</string>
+    <string name="about_cloud_drive_title">网盘地址</string>
+    <string name="about_cloud_drive_tap">点击复制</string>
+    <string name="about_cloud_drive_copied">网盘地址已复制</string>
     <string name="card_update">更新</string>
     <string name="lib_details_unavailable">这条记录没有详情（只有交付记录）</string>
     <string name="builds_stamp_line">构建管线 %1$s</string>
