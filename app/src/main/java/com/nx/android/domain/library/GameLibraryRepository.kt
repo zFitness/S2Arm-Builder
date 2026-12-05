@@ -3,6 +3,7 @@ package com.nx.android.domain.library
 import com.nx.android.domain.GameEntry
 import com.nx.android.domain.PortablePack
 import com.nx.android.domain.Ported
+import com.nx.android.domain.SourceRef
 import java.io.File
 
 interface GameLibraryRepository {
@@ -21,7 +22,12 @@ interface GameLibraryRepository {
     fun packsOf(entry: GameEntry): List<File>
     fun unreachablePacks(entry: GameEntry): List<File>
     fun rememberPackPath(titleId: String, path: String)
-    fun rememberSource(titleId: String, source: String)
+    /** 源记忆：完成回执口径（合并语义——只更新 path 与缺省款名，dir/ver 留着） */
+    fun rememberSource(titleId: String, source: String, name: String = "")
+    /** 源记忆（on-device-builder-source-scan）：读全量（titleId → 记忆） */
+    fun sourceRefs(): Map<String, SourceRef>
+    /** 源记忆：扫描登记 / 勾选建卡（写新格式，含源目录与款名） */
+    fun rememberSourceRef(titleId: String, ref: SourceRef)
     fun noteDone(source: String, pack: String): String?
     fun forget(titleId: String)
 

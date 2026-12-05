@@ -16,6 +16,7 @@ import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.PortablePack
 import com.nx.android.domain.Ported
 import com.nx.android.domain.GameCleanup
+import com.nx.android.domain.SourceRef
 import com.nx.android.domain.library.GameLibraryRepository
 import dagger.Binds
 import dagger.Module
@@ -35,7 +36,7 @@ class GameLibraryRepositoryImpl @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : GameLibraryRepository {
     private var packPaths = HashMap<String, String>()
-    private var sources = HashMap<String, String>()
+    private var sources = HashMap<String, SourceRef>()
     private var imported = LinkedHashMap<String, PortablePack.Imported>()
 
     init { loadMemories() }
@@ -129,8 +130,20 @@ class GameLibraryRepositoryImpl @Inject constructor(
     }
 
     @Synchronized
-    override fun rememberSource(titleId: String, source: String) {
-        sources[titleId] = source
+    override fun rememberSource(titleId: String, source: String, name: String) {
+        // 源记忆合并口径（on-device-builder-source-scan）：完成回执只更新 path 与缺省款名，
+        // dir/ver 留着——存量单文件卡的首重建回填（迁移）与扫描登记卡的重建都不丢已识别的款
+        val old = sources[titleId]
+        sources[titleId] = old?.withPath(source, name) ?: SourceRef(path = source, name = name)
+        saveSources()
+    }
+
+    @Synchronized
+    override fun sourceRefs(): Map<String, SourceRef> = sources.toMap()
+
+    @Synchronized
+    override fun rememberSourceRef(titleId: String, ref: SourceRef) {
+        sources[titleId] = ref
         saveSources()
     }
 
@@ -138,7 +151,8 @@ class GameLibraryRepositoryImpl @Inject constructor(
     override fun noteDone(source: String, pack: String): String? {
         if (source.isEmpty() || pack.isEmpty()) return null
         val ported = LibraryFileScanner.portFromPack(File(pack)) ?: return null
-        sources[ported.titleId] = source
+        val old = sources[ported.titleId]
+        sources[ported.titleId] = old?.withPath(source) ?: SourceRef(path = source)
         packPaths[ported.titleId] = ported.pack.absolutePath
         saveSources()
         savePackPaths()
@@ -201,7 +215,7 @@ class GameLibraryRepositoryImpl @Inject constructor(
 
     private fun loadMemories() {
         packPaths = readMap(LIB_PACKS)
-        sources = readMap(LIB_SOURCES)
+        sources = readSources()
         imported = readImported()
         if (!prefs.bool(LIB_MEMORIES_MIGRATED)) {
             try {
@@ -212,7 +226,7 @@ class GameLibraryRepositoryImpl @Inject constructor(
                     val path = (value as? JSONObject)?.optString("path") ?: (value as? String).orEmpty()
                     if (titleId.isEmpty()) continue
                     if (path.isNotEmpty() && packPaths[titleId] == null) packPaths[titleId] = path
-                    if (sources[titleId] == null) sources[titleId] = source
+                    if (sources[titleId] == null && path.isNotEmpty()) sources[titleId] = SourceRef(path = source)
                 }
             } catch (_: Exception) { }
             prefs.put(LIB_MEMORIES_MIGRATED, true)
@@ -228,8 +242,30 @@ class GameLibraryRepositoryImpl @Inject constructor(
         map
     } catch (_: Exception) { HashMap() }
 
+    /**
+     * 源记忆（on-device-builder-source-scan）：读旧格式兼容——值是纯字符串（单文件路径）时迁移为
+     * {path: 原值, dir: 父目录}，读入即落盘成新格式（saveSources）。
+     */
+    private fun readSources(): HashMap<String, SourceRef> {
+        val map = HashMap<String, SourceRef>()
+        try {
+            val json = prefs.json(LIB_SOURCES)
+            for (titleId in json.keys()) {
+                val o = json.optJSONObject(titleId)
+                val ref = if (o != null) SourceRef.parse(o.toString())
+                          else SourceRef.parse(json.optString(titleId))
+                if (ref != null) map[titleId] = ref
+            }
+        } catch (_: Exception) { }
+        return map
+    }
+
     private fun savePackPaths() = saveMap(LIB_PACKS, packPaths)
-    private fun saveSources() = saveMap(LIB_SOURCES, sources)
+    private fun saveSources() {
+        val json = JSONObject()
+        sources.forEach { (titleId, ref) -> json.put(titleId, ref.toJson()) }
+        prefs.putJson(LIB_SOURCES, json)
+    }
 
     private fun saveMap(key: String, values: Map<String, String>) {
         val json = JSONObject()

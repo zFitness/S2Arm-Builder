@@ -49,6 +49,7 @@ import com.nx.android.data.AppVersion
 import com.nx.android.data.Gamespec
 import com.nx.android.data.LogBundle
 import com.nx.android.data.Player
+import com.nx.android.data.PortRunner
 import com.nx.android.data.PrefsStore
 import com.nx.android.data.porting.BuildSessionRepository
 import com.nx.android.core.storage.AppPaths
@@ -227,8 +228,13 @@ class MainActivity : ComponentActivity() {
                             formatGB(estimate), formatGB(BuildSpaceRule.neededBytes(estimate)), formatGB(free)))
                     }
                 }
-                // 落位跟着这个游戏的数据包走：交付步自己按包定位（两件套组装桥的既有口径）
-                PortService.start(this, file.absolutePath, prefs.keys)
+                // 落位跟着这个游戏的数据包走：交付步自己按包定位（两件套组装桥的既有口径）。
+                // 构建源解析（on-device-builder-source-scan）：卡登记了源目录就直传目录 + 卡的
+                // titleId（--title-id 把同目录其他款排除）；没登记目录（存量单文件 / 首次选文件）
+                // 就以文件父目录 + 可解析的 titleId 走同一模型——这正是存量卡的重构建迁移。
+                val entry = library.games.firstOrNull { it.sourcePath == file.absolutePath }
+                val (src, tid) = PortRunner.buildSource(file, entry?.sourceDir, entry?.titleId)
+                PortService.start(this, file.absolutePath, prefs.keys, src, tid)
             } else {
                 toast(locale.str(R.string.builds_needs_storage)); askStorage()
             }

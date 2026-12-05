@@ -43,14 +43,19 @@ class PortCompletionCoordinator @Inject constructor(
                 // 旧的 noteDone 读数据包目录，新契约没有它）
                 PortPhase.DONE -> {
                     val deliveryDir = File(record.out).parentFile
-                    val titleId = deliveryDir?.let { dir ->
+                    // 回执（<名字>.json）里的 titleId 与款名：titleId 归卡，款名回填源记忆
+                    // （存量单文件卡的迁移回填，on-device-builder-source-scan）
+                    val receipt = deliveryDir?.let { dir ->
                         dir.listFiles { f -> f.name.endsWith(".json") }.orEmpty()
                             .firstNotNullOfOrNull { f ->
-                                runCatching { org.json.JSONObject(f.readText()).optString("titleId") }
-                                    .getOrNull()?.takeIf { it.length == 16 }
+                                runCatching {
+                                    val o = org.json.JSONObject(f.readText())
+                                    val tid = o.optString("titleId").takeIf { it.length == 16 } ?: return@runCatching null
+                                    tid to o.optString("name")
+                                }.getOrNull()
                             }
                     }
-                    if (titleId != null) library.noteSourceOf(titleId, record.game)
+                    receipt?.let { (titleId, name) -> library.noteSourceOf(titleId, record.game, name) }
                     deliveryDir?.let { placement.placeAsync(it, record.game) }
                         ?: AppLog.line("[RED] 交付没有输入：record.out 的父目录读不出（${record.out}）")
                 }

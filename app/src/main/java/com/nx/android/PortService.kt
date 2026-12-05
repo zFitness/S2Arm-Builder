@@ -47,6 +47,10 @@ class PortService : Service() {
         const val ACTION_CANCEL = "com.nx.android.port.CANCEL"
         const val GAME = "game";
         const val KEYS = "keys"
+        // 源目录与指定款（on-device-builder-source-scan）：src 非空 = SRC 直传该目录（不做单文件
+        // staging）；tid 非空 = oneclick 命令行追加 --title-id 把同目录其他款排除
+        const val SRC = "src";
+        const val TID = "tid"
         // The Intent's extras: the port's parameters, handed over from the UI to the service.
         // 移植的输入只剩源与 keys 两元（prune-porter-residue 3.2）：上游选项（触屏 / 60帧 /
         // 实验性 / 地址空间 / 系统字体 / 低内存 / 构建核心）在 one-click 命令行上没有对应物，
@@ -56,10 +60,10 @@ class PortService : Service() {
          * Starts a port: the state goes up first (the UI turns at once), the service keeps it alive
          * 启动一次移植：状态先起来（界面立刻转向），服务负责让它活着
          */
-        fun start(ctx: Context, game: String, keys: String) {
+        fun start(ctx: Context, game: String, keys: String, src: String = "", tid: String = "") {
             val i = Intent(ctx, PortService::class.java)
                 .setAction(ACTION_START)
-                .putExtra(GAME, game).putExtra(KEYS, keys)
+                .putExtra(GAME, game).putExtra(KEYS, keys).putExtra(SRC, src).putExtra(TID, tid)
             ContextCompat.startForegroundService(ctx, i)
         }
 
@@ -125,6 +129,8 @@ class PortService : Service() {
         val game = intent?.getStringExtra(GAME) ?: return stop()
         if (port.running) return START_NOT_STICKY
         val keys = intent.getStringExtra(KEYS) ?: return stop()
+        val src = intent.getStringExtra(SRC) ?: ""
+        val tid = intent.getStringExtra(TID) ?: ""
         // The state goes up before the foreground notification: the UI turns at once
         // 状态先起来，再挂前台通知：界面立刻转向
         val began = try { operations.beginBuild(game) } catch (e: Exception) {
@@ -152,7 +158,7 @@ class PortService : Service() {
         }   // the log bundle takes the exit status: a port the system killed says so
         runner = taskRunner
         try {
-            taskRunner.port(game, keys) {
+            taskRunner.port(game, keys, src, tid) {
                 handler.post {
                     if (runner === taskRunner) {
                         port.finish()

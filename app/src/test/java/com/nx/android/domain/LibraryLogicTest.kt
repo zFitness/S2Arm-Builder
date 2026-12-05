@@ -147,7 +147,7 @@ class LibraryLogicTest {
         val cards = LibraryLogic.merge(
             mapOf("0100000000010000" to pack),
             mapOf("0100000000010000" to work),
-            mapOf("0100000000010000" to "/sdcard/Games/Game.nsp"),
+            mapOf("0100000000010000" to SourceRef(path = "/sdcard/Games/Game.nsp")),
         )
         assertEquals(1, cards.size)
         val card = cards[0]

@@ -27,6 +27,7 @@ data class LibraryUiState(
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     val library: LibraryState,
+    val scan: com.nx.android.appstate.SourceScanState,
 ) : ViewModel() {
     val uiState: StateFlow<LibraryUiState> = snapshotFlow {
         LibraryUiState(

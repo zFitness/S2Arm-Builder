@@ -273,10 +273,10 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 通用 App 在不在（全局一态）：详情页 / 库页「玩」按它分流（装了拉起，没装给安装引导） */
     fun universalReady(): Boolean = gameApps.universalReady()
 
-    /** 一个构建成功了：源文件按 titleId 记（交付回执给 titleId；旧 noteDone 读数据包目录，两件套契约没有它） */
-    fun noteSourceOf(titleId: String, source: String) {
+    /** 一个构建成功了：源文件按 titleId 记（交付回执给 titleId 与款名；旧 noteDone 读数据包目录，两件套契约没有它） */
+    fun noteSourceOf(titleId: String, source: String, name: String = "") {
         if (titleId.isEmpty() || source.isEmpty()) return
-        libraryRepository.rememberSource(titleId, source)
+        libraryRepository.rememberSource(titleId, source, name)
         rescan()
     }
 

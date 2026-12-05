@@ -52,6 +52,8 @@ import com.nx.android.domain.GAME_FILE_EXTENSIONS
 import com.nx.android.domain.GameStatus
 import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.Ported
+import com.nx.android.domain.isDirectSourceDir
+import com.nx.android.domain.isSwitch2Source
 import com.nx.android.domain.keysRequired
 import com.nx.android.app.AppActions
 import com.nx.android.core.ui.LocalAppLocale
@@ -147,11 +149,18 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
         }
         Spacer(Modifier.height(12.dp))
     }
+
+    // 源目录扫描的两态对话框（识别进度 / 多款多选建卡，on-device-builder-source-scan）
+    SourceScanDialogs(viewModel.scan, actions.onToast)
 }
 
 /**
  * 开始区（游戏区之后）：选新游戏源 + keys 的弱提示。
  * 提示不拦着选文件（玩家操作原则）：缺什么，行上说一句，动作就近给一个。
+ *
+ * 主入口 = 选文件夹（on-device-builder-source-scan）：选定即扫描，多款多选建卡；
+ * 次入口 = 选文件：取父目录为扫描范围，预勾刚选文件所在款。Switch 2 源（NUP / 导出目录 /
+ * 恰一个 .nup 的目录）不进扫描——上游对它们另有通道，直接当目标构建（现状）。
  */
 @Composable
 private fun StartSection(uiState: BuildsUiState, viewModel: BuildsViewModel, keys: String, actions: AppActions,
@@ -165,11 +174,20 @@ private fun StartSection(uiState: BuildsUiState, viewModel: BuildsViewModel, key
             Text(stringResource(R.string.builds_keys_missing), style = MaterialTheme.typography.bodySmall,
                 color = NxPalette.Building)
         }
-        // The main action: picking the file is what this page is for
+        // The main action: picking the folder (or a file) is what this page is for
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CapsuleButton(stringResource(R.string.builds_choose_game_folder), onClick = {
+                onRequest(PickerRequest(PickerMode.DIR, emptySet(), File("/storage"),
+                    locale.str(R.string.builds_choose_game_folder), onPicked = { d ->
+                        if (isDirectSourceDir(d)) viewModel.setTarget(d) else viewModel.scan.start(d)
+                    }))
+            }, modifier = Modifier.weight(1f))
             CapsuleButton(stringResource(R.string.builds_choose_game_file), onClick = {
                 onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
-                    locale.str(R.string.builds_choose_game_file), onPicked = { viewModel.setTarget(it) }))
+                    locale.str(R.string.builds_choose_game_file), onPicked = { f ->
+                        if (isSwitch2Source(f)) viewModel.setTarget(f)
+                        else viewModel.scan.start(f.parentFile ?: f, preselectFile = f)
+                    }))
             }, modifier = Modifier.weight(1f))
         }
     }

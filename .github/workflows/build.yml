@@ -245,21 +245,23 @@ jobs:
           tar xzf payload-bin/payload-bin.tar.gz -C payload-bin
           (cd payload-bin/s2a-payload-bin && sha256sum -c ../SHA256SUMS.txt)
 
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: pin S2A_ANDROID_DOTNET（cs/build.sh 只认钉版 SDK）
-        run: |
-          dn=$(command -v dotnet || echo /usr/share/dotnet/dotnet)
-          echo "S2A_ANDROID_DOTNET=$dn" >> "$GITHUB_ENV"
-          echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
-          echo "DOTNET_NOLOGO=1" >> "$GITHUB_ENV"
-          echo "S2A_ANDROID_DOTNET=$dn"
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # setup-dotnet 不用：runner 预装的 .NET 11 占住 muxer 缺省位，--version 恒报 11.0.100，
+      # cs/build.sh 只认钉版 10.0.403。走它自己的「unset S2A_ANDROID_DOTNET 自动引导私有钉版 SDK」
+      # （S2A_BUILD_CACHE 内，全链复用；--print-dotnet 引导并打出路径，后续步骤共用）。
+      - name: 引导钉版 dotnet SDK（cs/build.sh 私有引导）
+        run: |
+          dn=$(bash s2arm/android/cs/build.sh --print-dotnet | tail -1)
+          [ -x "$dn" ] || { echo "引导不出钉版 SDK: $dn" >&2; exit 1; }
+          "$dn" --version | grep -qx '10\.0\.403' || { echo "引导到的 SDK 不是 10.0.403: $("$dn" --version)" >&2; exit 1; }
+          echo "S2A_ANDROID_DOTNET=$dn" >> "$GITHUB_ENV"
+          echo "S2A_BUILD_CACHE=$HOME/.cache/s2arm-build" >> "$GITHUB_ENV"
+          echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
+          echo "DOTNET_NOLOGO=1" >> "$GITHUB_ENV"
+          echo "S2A_ANDROID_DOTNET=$dn"
 
       - name: pip install pillow（rebrand_universal / 编排链）
         run: pip install pillow
@@ -280,7 +282,7 @@ jobs:
 
       - name: 预编 romfs_index（NativeAOT linux-arm64 单文件）
         run: |
-          dotnet publish s2arm/services/romfs_index/romfs_index.csproj \
+          "$S2A_ANDROID_DOTNET" publish s2arm/services/romfs_index/romfs_index.csproj \
             -c Release -r linux-arm64 -nologo -o /tmp/s2a-prebuilt/romfs
           file /tmp/s2a-prebuilt/romfs/romfs_index
           file /tmp/s2a-prebuilt/romfs/romfs_index | grep -q "ELF 64-bit LSB.*ARM aarch64" \

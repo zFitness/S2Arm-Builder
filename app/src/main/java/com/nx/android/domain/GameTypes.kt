@@ -10,6 +10,11 @@ fun isSwitch2ExportDir(dir: File): Boolean =
     (listOf(dir) + dir.listFiles()?.filter { it.isDirectory }.orEmpty())
         .any { File(it, "base/exefs/main.npdm").isFile }
 
+/** 目录直接当源（不进扫描）：Switch 2 导出目录，或目录里恰有一个 .nup（上游 NUP 目录路由） */
+fun isDirectSourceDir(dir: File): Boolean =
+    isSwitch2ExportDir(dir) ||
+        dir.listFiles()?.count { it.isFile && it.name.endsWith(".nup", ignoreCase = true) } == 1
+
 /** Switch 2 的源：NUP 容器文件（大小写不限），或主机导出目录。管线不读密钥，porter 的 inspect 也不适用 */
 fun isSwitch2Source(f: File): Boolean =
     f.isDirectory && isSwitch2ExportDir(f) || f.isFile && f.name.endsWith(".nup", ignoreCase = true)
@@ -41,9 +46,13 @@ data class GameEntry(
     val sourcePath: String?,    // 上次构建用的源文件路径（文件可能已经不在了）
     val imported: PortablePack.Imported? = null,   // 导入的包：路径就是它的身份
     val placed: PlacedGame? = null,   // 已就位的产物（/sdcard/S2Arm/Games/<titleId>/，R4）
+    val sourceRef: SourceRef? = null, // 源记忆（on-device-builder-source-scan：源目录 + 款名 / 版本）
 ) {
     /** 上次构建用的那个源文件：还在吗 */
     val source: File? get() = sourcePath?.let { File(it) }?.takeIf { it.isFile }
+
+    /** 源目录（构建的 SRC；空 = 未登记目录，构建回退基文件父目录） */
+    val sourceDir: String get() = sourceRef?.dir.orEmpty()
 
     /** 这张卡是导入的（不是 App 自己移植的） */
     val isImported: Boolean get() = imported != null
@@ -58,10 +67,11 @@ data class GameEntry(
     /** 卡片的稳定标识：导入的卡按自己的路径认，本地的卡按 title ID 认 */
     val key: String get() = imported?.path ?: titleId
 
-    /** 卡上的名字：包清单里的游戏名；导入的卡用登记时记下的名字；就位卡用就位时记的名字；没有包就用记住的源路径中的文件名 */
+    /** 卡上的名字：包清单里的游戏名；导入的卡用登记时记下的名字；就位卡用就位时记的名字；扫描登记的卡用识别出的款名；都没有就用记住的源路径中的文件名 */
     val label: String get() = pack?.name?.trim()?.takeIf { it.isNotEmpty() }
         ?: imported?.name?.trim()?.takeIf { it.isNotEmpty() }
         ?: placed?.name?.trim()?.takeIf { it.isNotEmpty() }
+        ?: sourceRef?.name?.trim()?.takeIf { it.isNotEmpty() }
         ?: sourcePath?.let { GameIdentity.displayName(File(it)) }
         ?: titleId
 

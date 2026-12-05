@@ -39,6 +39,7 @@ import com.nx.android.domain.CardState
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
 import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.LibraryLogic
+import com.nx.android.domain.isDirectSourceDir
 import com.nx.android.feature.filepicker.PickerMode
 import com.nx.android.feature.filepicker.PickerRequest
 import kotlinx.coroutines.delay
@@ -155,12 +156,17 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
             onGoBuild()
         },
         onEmptyBuild = {
-            // 空态引导（spec：发起首个构建）：选游戏源 → 构建工作流
-            onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
-                locale.str(R.string.builds_choose_game_file),
-                onPicked = { f ->
-                    viewModel?.setBuildTarget(f) ?: run { lib.buildsTarget = f }
-                    onGoBuild()
+            // 空态引导（spec：发起首个构建）：主入口 = 选游戏文件夹 → 扫描建卡
+            //（on-device-builder-source-scan）；Switch 2 源目录直接当目标构建（上游另有通道）
+            onRequest(PickerRequest(PickerMode.DIR, emptySet(), File("/storage"),
+                locale.str(R.string.builds_choose_game_folder),
+                onPicked = { d ->
+                    if (isDirectSourceDir(d)) {
+                        viewModel?.setBuildTarget(d) ?: run { lib.buildsTarget = d }
+                        onGoBuild()
+                    } else {
+                        viewModel?.scan?.start(d)
+                    }
                 }))
         },
     )

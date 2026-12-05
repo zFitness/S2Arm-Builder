@@ -97,6 +97,27 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
         check(ready) { "The environment is not ready. Prepare it and retry." }
         val full = mutableListOf(paths.loader.absolutePath)
         full.addAll(cmd)
+        return startGuest(full, cwd, extra)
+    }
+
+    /**
+     * Starts a guest program directly, the way oneclick's bash starts its own children: no loader
+     * prefix on argv[0]. For native ELFs whose PT_INTERP the patch chain already rewrote to this
+     * rootfs's loader (nx_unpack --inspect); the loader prefix would also run them, but the direct
+     * form is the guest's own canonical one — same shape, nothing to diverge. Streams stay separate
+     * (a recognizer prints its JSON to stdout and its diagnostics to stderr; merging would corrupt
+     * the JSON — the upstream runner reads them apart the same way).
+     */
+    @Synchronized
+    fun guestRunDirect(vararg cmd: String, cwd: File = paths.tool, extra: Map<String, String> = emptyMap()): Process {
+        check(ready) { "The environment is not ready. Prepare it and retry." }
+        val pb = ProcessBuilder(cmd.toList()).directory(cwd)
+        pb.environment().putAll(guestEnv())
+        pb.environment().putAll(extra)
+        return pb.start()
+    }
+
+    private fun startGuest(full: List<String>, cwd: File, extra: Map<String, String>): Process {
         val pb = ProcessBuilder(full).directory(cwd)
         pb.redirectErrorStream(true)
         pb.environment().putAll(guestEnv())

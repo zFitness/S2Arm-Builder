@@ -52,26 +52,36 @@ object LibraryLogic {
     /**
      * 合成库里的卡：数据包与工作区按 title ID 合成一张卡。
      *
-     * 一个 title ID 一张卡：有包有工作区都归它。源文件只是附件（[sources] 记着它上次是从哪个文件
-     * 构建的），它不在了也不影响这张卡。
+     * 一个 title ID 一张卡：有包有工作区都归它。源记忆只是附件（[sources] 记着它上次是从哪个
+     * 文件 / 哪个目录构建的），它不在了也不影响这张卡。
      *
      * 已就位的产物（[placed]，/sdcard/S2Arm/Games/<titleId>/）是第四种来源：S2Arm 构建不出
      * 上游数据包，卡从就位记录来；同一 title ID 已有包卡时，就位信息并到那张卡上（状态仍是
      * 包卡的 DONE——包在就能玩，就位不抢）。
      *
+     * 源记忆是第五种来源（on-device-builder-source-scan）：扫描登记的款先出「未构建」灰卡，
+     * 重构建入口一键可达。包 / 工作区 / 就位都没了但源记忆还在的 tid 同样出灰卡——那张卡
+     * 本来就该给「重新构建」的入口，不是空壳。
+     *
      * 导入的包按它自己的路径单列：同一个游戏可以在库里有一份 App 自己做的和一份导入的，
      * 两份不互相取代。
      */
-    fun merge(packs: Map<String, Ported>, work: Map<String, File>, sources: Map<String, String>,
+    fun merge(packs: Map<String, Ported>, work: Map<String, File>, sources: Map<String, SourceRef>,
               imported: List<GameEntry> = emptyList(),
               placed: Map<String, PlacedGame> = emptyMap()): List<GameEntry> {
         val entries = LinkedHashMap<String, GameEntry>()
-        for ((tid, pack) in packs) entries[tid] = GameEntry(tid, pack, work[tid], sources[tid], placed = placed[tid])
+        for ((tid, pack) in packs) entries[tid] = GameEntry(tid, pack, work[tid], sources[tid]?.path,
+            placed = placed[tid], sourceRef = sources[tid])
         for ((tid, w) in work) {
-            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, w, sources[tid], placed = placed[tid])
+            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, w, sources[tid]?.path,
+                placed = placed[tid], sourceRef = sources[tid])
         }
         for ((tid, p) in placed) {
-            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, null, p.source.ifEmpty { sources[tid] }, placed = p)
+            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, null,
+                p.source.ifEmpty { sources[tid]?.path }, placed = p, sourceRef = sources[tid])
+        }
+        for ((tid, ref) in sources) {
+            if (!entries.containsKey(tid)) entries[tid] = GameEntry(tid, null, null, ref.path, sourceRef = ref)
         }
         val all = entries.values + imported
         return all.sortedBy { it.label.lowercase() }

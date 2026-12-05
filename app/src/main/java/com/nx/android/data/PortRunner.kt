@@ -2,10 +2,12 @@ package com.nx.android.data
 
 import com.nx.android.R
 import com.nx.android.core.storage.AppPaths
+import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GameSource
 import com.nx.android.domain.PortEvents
 import com.nx.android.domain.environment.EnvironmentSetup
 import com.nx.android.domain.environment.GuestProcessLauncher
+import com.nx.android.domain.isSwitch2Source
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.file.Files
@@ -40,6 +42,7 @@ class PortRunner(
 
     fun port(
         gameFile: String, keys: String,
+        src: String = "", tid: String = "",
         onEnd: () -> Unit,
     ): Thread {
         // A file in a netdisk's folder is not there yet in its middle: the port would read it as a broken dump
@@ -49,23 +52,30 @@ class PortRunner(
             onEnd()
         }.apply { start() }
         val source = File(gameFile)
+        // 源目录卡（on-device-builder-source-scan）：SRC 直传玩家选的目录；空 = 单文件源照旧
+        // staging（软链进 build/src，NUP / 未迁移的旧源走这条）
+        val staged = src.isEmpty() && !source.isDirectory
+        val sourcePath = src.ifEmpty { oneclickSource(gameFile, source.isDirectory, p.buildSrc.absolutePath) }
         val events = File(p.build, "oneclick.events.jsonl")
         val args = oneclickArgs(
             bash = p.bash.absolutePath,
             oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
-            source = oneclickSource(gameFile, source.isDirectory, p.buildSrc.absolutePath),
+            source = sourcePath,
             keys = keys,
             fonts = p.fonts.absolutePath,
             out = p.buildOut.absolutePath,
             events = events.absolutePath,
+            titleId = tid,
         )
         // The resume key is the input's two elements only (prune-porter-residue 3.2): the game source
         // and the keys. The upstream options (touch / fps60 / the address space / the build core…) had
         // no counterpart on the one-click command line and were cut with the porter contract
         // (prune-porter-residue 2.2 / 2.3); the workspace identity is now just what the packaging reads.
+        // 指定款时追加 tid 段：同目录两张卡是两个工作区身份（tid 空 = 键与旧版逐字节一致）
         val key = inputKey(
             game = gameFile, gameSize = source.length(), gameMtime = source.lastModified(),
             keys = keys, keysSize = File(keys).length(), keysMtime = File(keys).lastModified(),
+            tid = tid,
         )
         // 一键出包自己的 result 事件（program / pack 键）从日志行里接走：它是两件套组装桥的输入
         var oneClickProgram = ""
@@ -81,7 +91,7 @@ class PortRunner(
             onLine(line)
         }
         return start(args, { code -> afterOneClick(p, code, oneClickProgram, oneClickPack, gameFile, sink, onEnd) },
-            events = events, prepare = { prepareInput(p, source, key, events) }, onLine = sink)
+            events = events, prepare = { prepareInput(p, source, staged, key, events) }, onLine = sink)
     }
 
     /**
@@ -187,11 +197,19 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
          * 输出根在共享存储上（产物落在 android-releases/<uuid>/），事件文件由 runner 尾随读回。
          * 内存预算不在命令行上：S2A_MEM_TOTAL_GB / S2A_MEM_AVAIL_MB 由 guest 启动器的环境注入
          * （guestEnv 的既有口径）。
+         *
+         * 指定款（on-device-builder-source-scan）：目录里有不止一个本体时追加
+         * `--title-id <程序号>`——上游 source_pick 的 S2A_WANT_TID 通道就在这个参数上
+         * （oneclick.sh 用 `S2A_WANT_TID=$WANT_TID` 内联赋值调 source_pick.py，进程环境被它
+         * 覆盖，命令行是唯一有效通道；上游注释：「启动器按游戏号总会给」）。不带 = 旧格式
+         * 逐字节一致（存量调用与测试不漂移）。
          */
         fun oneclickArgs(bash: String, oneclick: String, source: String, keys: String, fonts: String,
-                         out: String, events: String): List<String> =
-            listOf(bash, oneclick, source, "--target", "android",
+                         out: String, events: String, titleId: String = ""): List<String> {
+            val args = listOf(bash, oneclick, source, "--target", "android",
                 "--keys", keys, "--fonts", fonts, "--out", out, "--events", events)
+            return if (titleId.isEmpty()) args else args + listOf("--title-id", titleId)
+        }
 
         /**
          * The source folder the packaging gets: it wants a folder of source packages (the base game and
@@ -203,26 +221,51 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             if (isDirectory) gameFile else buildSrc
 
         /**
+         * 构建源解析（on-device-builder-source-scan）：目标 + 卡的源目录记忆 →
+         * (SRC 传 oneclick 的第一参，空 = 单文件 staging；--title-id，空 = 不指定款)。
+         *
+         * - Switch 2 源（NUP 文件 / 导出目录）：上游在认包之前另有通道（ns2_nup / ns2_dump），
+         *   维持现状——NUP 文件走 staging，导出目录直传；不指定款。
+         * - 目录：直传（防御分支；现流程的卡登记的是基文件，目标不会是目录）。
+         * - NUP 文件：staging（上游 SRC 目录「恰有一个 .nup」的路由要经它）。
+         * - 其余（.nsp/.xci/.nsz/.xcz 文件）：卡登记过源目录就用登记的（不在了回退父目录，
+         *   与存量迁移同一口径），否则父目录；款 = 卡的 title ID，没有就解文件名里的
+         *   [标题ID]（无 [标题ID] 不指定 → 上游按默认规则挑，多款目录报红列候选）。
+         */
+        fun buildSource(target: File, refDir: String?, titleId: String?): Pair<String, String> {
+            if (isSwitch2Source(target)) return "" to ""
+            if (target.isDirectory) return target.absolutePath to titleId.orEmpty()
+            if (target.isFile && target.name.endsWith(".nup", ignoreCase = true)) return "" to ""
+            val src = refDir?.takeIf { File(it).isDirectory }
+                ?: target.absoluteFile.parentFile?.takeIf { it.isDirectory }?.absolutePath.orEmpty()
+            val tid = titleId ?: GameIdentity.titleIdIn(target.name) ?: ""
+            return src to tid
+        }
+
+        /**
          * The input's identity for the keyed resume: the same game (path + size + mtime) and the same
          * keys mean the workspace stays and the pipeline's own caches (the unpack key, the per-stage
          * stamps) resume the build where it stopped; anything changed is a new key — the workspace is
          * wiped and the build starts from scratch. Two elements only (prune-porter-residue 3.2): the
          * game source and the keys content — the one-click command line takes nothing else.
+         * 指定款时追加 tid 段（on-device-builder-source-scan）：tid 空 = 键格式与旧版一致。
          */
         fun inputKey(game: String, gameSize: Long, gameMtime: Long,
-                     keys: String, keysSize: Long, keysMtime: Long): String =
-            "game=$game:$gameSize:$gameMtime|keys=$keys:$keysSize:$keysMtime"
+                     keys: String, keysSize: Long, keysMtime: Long, tid: String = ""): String {
+            val base = "game=$game:$gameSize:$gameMtime|keys=$keys:$keysSize:$keysMtime"
+            return if (tid.isEmpty()) base else "$base|tid=$tid"
+        }
     }
 
     /**
      * The workspace ready for the one-click packaging: the game file linked into the staging folder (the
-     * guest reads the card through the link, nothing is copied), and — when the input key is not the last
-     * build's — the workspace wiped so the new input starts from scratch. Delivered two-piece sets
-     * (delivery/) are never wiped: they are the artifacts a failed delivery retries from. The key is
-     * written last: a build cut short before the packaging started is wiped again, not resumed on a
-     * half-staged input.
+     * guest reads the card through the link, nothing is copied) when the input is a single file ([stage];
+     * a directory source goes as it is), and — when the input key is not the last build's — the workspace
+     * wiped so the new input starts from scratch. Delivered two-piece sets (delivery/) are never wiped:
+     * they are the artifacts a failed delivery retries from. The key is written last: a build cut short
+     * before the packaging started is wiped again, not resumed on a half-staged input.
      */
-    private fun prepareInput(p: AppPaths, source: File, key: String, events: File) {
+    private fun prepareInput(p: AppPaths, source: File, stage: Boolean, key: String, events: File) {
         val keyFile = File(p.build, "input.key")
         val same = keyFile.isFile && keyFile.readText().trim() == key
         if (same) {
@@ -233,7 +276,7 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             p.buildSrc.listFiles()?.forEach { deleteTree(it) }
         }
         p.buildSrc.mkdirs(); p.buildOut.mkdirs()
-        if (!source.isDirectory) {
+        if (stage) {
             val link = File(p.buildSrc, source.name)
             val target = source.toPath()
             if (runCatching { Files.readSymbolicLink(link.toPath()) }.getOrNull() != target) {

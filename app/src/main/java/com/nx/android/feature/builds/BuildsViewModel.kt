@@ -45,6 +45,7 @@ class BuildsViewModel @Inject constructor(
     val port: PortState,
     val placement: com.nx.android.appstate.PlacementState,
     val autoInstall: com.nx.android.appstate.BuildToPlayCoordinator,
+    val scan: com.nx.android.appstate.SourceScanState,
     private val sessions: BuildSessionRepository,
 ) : ViewModel() {
     var selectedBuildId by mutableStateOf("")

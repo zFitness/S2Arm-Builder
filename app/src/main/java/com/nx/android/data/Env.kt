@@ -71,6 +71,10 @@ class Env @Inject constructor(@ApplicationContext ctx: Context) : EnvironmentSet
     override fun guest(args: List<String>, extra: Map<String, String>): Process =
         s2a.guestRun(*args.toTypedArray(), extra = extra)
 
+    /** Direct (no loader prefix): the guest's own form for native ELFs with a patched PT_INTERP. */
+    override fun guestDirect(args: List<String>, extra: Map<String, String>): Process =
+        s2a.guestRunDirect(*args.toTypedArray(), extra = extra)
+
     // ---- the facts the environment pages show (the S2Arm 口径) ------------------------------------------------
 
     /** The stamp the app's payload carries (empty when the app carries none) */
