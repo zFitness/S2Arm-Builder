@@ -786,7 +786,17 @@ assert m.fp() == want, f"dsh_vklib fp() != .vkfpv"
 print("   dsh_vklib prebuilt()/fp() 自验通过:", pb[0])
 PY
 HOST_DOTNET=$(bash "$REFREPO/android/cs/build.sh" --print-dotnet | tail -1)
-VK_FP=$(cd "$VK_DIR" && env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$HOST_DOTNET" dsh_vklib.dll --fp)
+# 十一轮 CI 实测：RID publish 的入口 dll 带目标架构标（prebuilt_vklib.sh 同一发现，本地复现实证
+# -p:PublishReadyToRun=false 压不掉），异架构宿主（CI x64）加载即 FileLoadException——行为探针改跑
+# 同一份源码（同一 REFREPO）的免 RID IL publish（throwaway 目录，不进载荷）；指纹身份锚在上面的
+# .vkfpv 对拍（源码口径），不靠这一步。Mac 本机产物口径不变。
+HK=$(mktemp -d /tmp/s2a-vklib-hostcheck.XXXXXX)
+env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$HOST_DOTNET" publish \
+    "$REFREPO/graphics/tools/direct/vklib/S2A.DshVkLib.csproj" \
+    -c Release --no-self-contained -m:1 -o "$HK" -nologo -v q \
+    || { echo "dsh_vklib hostcheck publish 失败" >&2; exit 1; }
+VK_FP=$(cd "$HK" && env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$HOST_DOTNET" dsh_vklib.dll --fp)
+rm -rf "$HK"
 [[ $VK_FP =~ ^[0-9a-f]{16}$ ]] || { echo "宿主 dotnet 跑不动内置 dsh_vklib.dll --fp: '$VK_FP'" >&2; exit 1; }
 
 # /dev/shm 重定向 shim（LD_PRELOAD，只由 stage_extract.sh 的补丁在抽取链进程树里挂载；见
