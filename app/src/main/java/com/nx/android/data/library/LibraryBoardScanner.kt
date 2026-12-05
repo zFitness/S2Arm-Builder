@@ -1,17 +1,12 @@
 package com.nx.android.data.library
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import com.nx.android.core.storage.AppPaths
-import com.nx.android.data.GameAppLauncher
 import com.nx.android.data.InPlacePlacement
 import com.nx.android.data.PlacedGamesStore
 import com.nx.android.domain.LibraryBoard
 import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.PlacedGame
-import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -27,10 +22,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class LibraryBoardScanner @Inject constructor(
-    @ApplicationContext private val context: Context,
     private val paths: AppPaths,
     private val placedStore: PlacedGamesStore,
-    private val gameApps: GameAppLauncher,
     private val iconStore: com.nx.android.data.GameIconStore,
 ) {
     /** 导入文件夹：交付目的地的真实位置（通用 App 未装时 builder 先建树） */
@@ -72,36 +65,42 @@ class LibraryBoardScanner @Inject constructor(
     fun scanPlaced(): Map<String, PlacedGame> = placedStore.all()
 
     /**
-     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）：① 图标缓存（扫描期离线取的 / 已构建款从
-     * 就位目录自愈补的——on-device-builder-source-scan 定案 3，每款自己的图标）；② 通用 App 装了
-     * 用它的图标兜底；都没有 → null（占位图）。图标失败不影响状态机。
+     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）。读序 = ① 图标缓存（扫描期离线取的 /
+     * 就位目录自愈补的——on-device-builder-source-scan 定案 3，每款自己的图标）；② 就位目录
+     * Games/<titleId>/icon.jpg——交付过的款都有，读到就顺手写进缓存，下次直接命中；
+     * 都没有 → null（占位图）。不再兜底通用 App 自己的图标：那和游戏毫无关系，一律占位。
+     * 图标失败不影响状态机。
      */
     fun iconFor(card: LibraryCard, maxSize: Int): Bitmap? {
-        iconStore.current(card.titleId)?.let { path ->
-            decode(path, maxSize)?.let { return it }
+        iconStore.current(card.titleId)?.let { decode(it, maxSize)?.let { bm -> return bm } }
+        placedIcon(card.titleId)?.let { icon ->
+            iconStore.ensureFrom(card.titleId, icon)   // 顺手写进缓存（已缓存的它自己跳过）
+            decode(iconStore.current(card.titleId) ?: icon, maxSize)?.let { return it }
         }
-        // 已构建 / 已交付款的自愈：就位目录里本来有 icon.jpg，缓存没有就补一份（下次直接命中缓存）
-        card.placed?.let { placed ->
-            val icon = File(placed.path, "icon.jpg")
-            if (icon.isFile && iconStore.ensureFrom(card.titleId, icon)) {
-                decode(iconStore.current(card.titleId) ?: icon, maxSize)?.let { return it }
-            }
-        }
-        if (!gameApps.universalReady()) return null
-        return runCatching {
-            context.packageManager.getApplicationIcon(GameAppLauncher.UNIVERSAL_PACKAGE)
-        }.getOrNull()?.let { drawableToBitmap(it, maxSize) }
+        return null
     }
 
-    private fun drawableToBitmap(drawable: Drawable, maxSize: Int): Bitmap {
-        val width = drawable.intrinsicWidth.coerceIn(1, maxSize)
-        val height = drawable.intrinsicHeight.coerceIn(1, maxSize)
-        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, width, height)
-        drawable.draw(canvas)
-        return bitmap
+    /**
+     * 缺缓存款的图标补一轮（App 启动 / 库页扫描的后台自愈轮）：扫就位目录，缓存缺的从
+     * Games/<titleId>/icon.jpg 补进 GameIconStore。库扫描线程上跑（行绘制不依赖它——行
+     * 自己的 iconFor 也走同一套自愈）；已缓存的零成本跳过 = 可去重、低频。返回有没有补到
+     * 新款（调用方 bump 一次让行上的占位图换成实封面）。
+     */
+    fun backfillIcons(): Boolean {
+        var added = false
+        for (dir in paths.s2aGames.listFiles()?.filter { it.isDirectory }.orEmpty()) {
+            val icon = File(dir, "icon.jpg")
+            if (!icon.isFile || iconStore.current(dir.name) != null) continue
+            if (iconStore.ensureFrom(dir.name, icon)) added = true
+        }
+        return added
     }
+
+    /** 就位目录里的 icon.jpg：/sdcard/S2Arm/Games/<titleId>/（目录名大小写不较真，两种都见过） */
+    private fun placedIcon(titleId: String): File? =
+        paths.s2aGames.listFiles()
+            ?.firstOrNull { it.isDirectory && it.name.equals(titleId, ignoreCase = true) }
+            ?.let { dir -> File(dir, "icon.jpg").takeIf { it.isFile } }
 
     private fun decode(file: File, maxSize: Int): Bitmap? = runCatching {
         val opts = android.graphics.BitmapFactory.Options().apply {

@@ -109,6 +109,10 @@ class LibraryState @Inject constructor(private val port: PortState,
                     LibraryBoard.derive(result, boardScanner.scanBuilt(), boardScanner.scanPlaced(), buildFacts())
                 }.onFailure { AppLog.line("Library board derive failed: ${it.message}") }
                     .getOrDefault(emptyList())
+                // 图标自愈轮（on-device-builder-source-scan 定案 3）：已就位款缺缓存的从
+                // 就位目录补进缓存（后台线程，行绘制不靠它——行自己的 iconFor 同一套自愈）；
+                // 补到新款 bump 一次，行上的占位图随之换成实封面
+                if (boardScanner.backfillIcons()) bumpIcons()
             }
         },
         publish = { result ->
