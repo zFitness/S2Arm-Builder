@@ -115,12 +115,8 @@ import com.nx.android.feature.updates.UpdatePopup
 import com.nx.android.feature.updates.UpdateViewModel
 import com.nx.android.feature.updates.openIssues
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * The main screen's pages：三页签落底部导航——构建页（默认落地）、游戏库页（扫描导入 + 已登记
@@ -442,8 +438,11 @@ fun MainScreen(
                         port,
                         actions,
                         onRequest,
-                        // 库页登记结果页的「去构建」：显式跳转，不自动跳
-                        onGoBuilds = { tab = Tab.BUILDS.ordinal },
+                        // 库页「构建」（两步）与登记结果页「去构建」：带目标进构建页状态卡 /
+                        // 显式跳转，不自动开跑
+                        onGoBuilds = {
+                            buildsViewModel.setTarget(library.buildsTarget); tab = Tab.BUILDS.ordinal
+                        },
                     )
 
                     Tab.SETTINGS -> SettingsScreen(
@@ -588,14 +587,7 @@ private fun TopBar(
     onRefresh: () -> Unit,
     chip: EnvCheck.Chip, onChip: () -> Unit
 ) {
-    val time by produceState(initialValue = "") {
-        val format = SimpleDateFormat("HH:mm", Locale.getDefault())
-        while (true) {
-            value = format.format(Date())
-            delay(10_000)
-        }
-    }
-    // 三页壳（portrait-three-page-shell D2）：顶栏只剩品牌 + 刷新 + 环境胶囊 + 时钟——页签落
+    // 三页壳（portrait-three-page-shell D2）：顶栏只剩品牌 + 刷新 + 环境胶囊——页签落
     // 底部导航，设置/FAQ/导入的顶栏图标删（拍板 Q1/Q3/Q5/Q8）
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -626,12 +618,6 @@ private fun TopBar(
         // 环境状态胶囊是状态不是按钮，隔开一点
         Spacer(Modifier.width(6.dp))
         EnvChip(chip, onChip)
-        Text(
-            time,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp)
-        )
     }
 }
 

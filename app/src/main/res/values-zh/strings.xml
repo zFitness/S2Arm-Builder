@@ -913,7 +913,7 @@
     <!-- portrait-three-page-shell：三页壳与新功能文案 -->
     <string name="app_tab_builds_nav">构建</string>
     <string name="app_tab_library">游戏库</string>
-    <string name="app_tab_about_settings">关于&amp;设置</string>
+    <string name="app_tab_about_settings">关于</string>
 
     <!-- on-device-builder-source-scan：游戏库页（扫描导入 + 已登记游戏） -->
     <string name="lib_page_title">游戏库</string>

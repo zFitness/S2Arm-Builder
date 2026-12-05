@@ -915,7 +915,7 @@
     <!-- portrait-three-page-shell: the three-page shell and the new features -->
     <string name="app_tab_builds_nav">Builds</string>
     <string name="app_tab_library">Library</string>
-    <string name="app_tab_about_settings">About &amp; Settings</string>
+    <string name="app_tab_about_settings">About</string>
 
     <!-- on-device-builder-source-scan: the library page (scan-import + registered games) -->
     <string name="lib_page_title">Game library</string>
