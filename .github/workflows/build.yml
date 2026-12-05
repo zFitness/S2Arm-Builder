@@ -133,10 +133,13 @@ jobs:
       - name: 构建上游安卓构建镜像（s2arm-android-build:1）
         run: docker build -t s2arm-android-build:1 android/docker
 
-      # 编解码钉版源（opus / libvpx / libavc）要显式预备（首轮 CI 实测：cs/build.sh static 模式就吃它，
-      # 缓存空 = 「Missing pinned codec source」红）。在容器里跑 --prepare-sources，缓存落 /cache 卷——
-      # engine_template 后续每次 docker run 挂同一具名卷，构建即离线命中。openssl 无此要求（缓存未命中自动现下）。
-      - name: 预备钉版编解码源（容器内，缓存进 /cache 卷）
+      # 钉版外部件预备（首轮 CI 实测两项都要显式做，构建本身不下载；openssl 不需要，缓存未命中自动现下）：
+      #   ① 编解码源（opus / libvpx / libavc）：android/cs/build.sh static 模式就吃，缓存空 = 「Missing pinned codec source」红；
+      #   ② 改写器依赖（钉版 Capstone 5.0.7 / LZ4 4.4.5，PyPI sdist）：gradle 原生链 CMake 配置期要，
+      #      缓存空 = 「缺固定依赖…先跑 runtime/rewriter/prepare_deps.py」红；目标目录用容器内 HOME 缺省查找位
+      #      （HOME=/cache/home → /cache/home/.s2arm/run/s2arm/deps/rewriter-deps）。
+      # 都在容器里跑，缓存落 /cache 卷——engine_template 后续每次 docker run 挂同一具名卷，构建即离线命中。
+      - name: 预备钉版编解码源与改写器依赖（容器内，缓存进 /cache 卷）
         run: |
           . android/tools/versions.sh
           docker run --rm --user "$(id -u):$(id -g)" \
@@ -146,7 +149,8 @@ jobs:
             --env 'HOME=/cache/home' --env 'S2A_BUILD_CACHE=/cache' \
             --env 'GRADLE_USER_HOME=/cache/gradle' --env 'ANDROID_USER_HOME=/cache/android-user' \
             --workdir /src/android --entrypoint bash s2arm-android-build:1 \
-            -c 'mkdir -p "$HOME" && bash codecs/build.sh --prepare-sources'
+            -c 'mkdir -p "$HOME" && bash codecs/build.sh --prepare-sources \
+                && python3 runtime/rewriter/prepare_deps.py "$HOME/.s2arm/run/s2arm/deps/rewriter-deps"'
 
       - name: engine_template.py 出通用 App（identity 缺失时其内部先跑 android/cs 身份构建）
         run: |
