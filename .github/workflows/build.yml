@@ -150,7 +150,7 @@ jobs:
             --env 'GRADLE_USER_HOME=/cache/gradle' --env 'ANDROID_USER_HOME=/cache/android-user' \
             --workdir /src/android --entrypoint bash s2arm-android-build:1 \
             -c 'mkdir -p "$HOME" && bash codecs/build.sh --prepare-sources \
-                && python3 runtime/rewriter/prepare_deps.py "$HOME/.s2arm/run/s2arm/deps/rewriter-deps"'
+                && python3 /src/runtime/rewriter/prepare_deps.py "$HOME/.s2arm/run/s2arm/deps/rewriter-deps"'
 
       - name: engine_template.py 出通用 App（identity 缺失时其内部先跑 android/cs 身份构建）
         run: |

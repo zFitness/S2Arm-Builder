@@ -19,6 +19,8 @@
 #   tool/s2a/Binaries/Prepare/rewriter/  the C rewriter (linux-arm64, prebuilt) + the .source sidecar
 #   tool/s2a/Binaries/Prepare/dsh_vklib/ the Vulkan lib tool (framework-dependent AppHost + dll) +
 #                                        libdsx.so (glibc) + .src_digest/.vkfpv (on-device-offline-shaders P1)
+#   tool/s2a/Binaries/Prepare/host/      the extraction tool host (glibc linux-arm64, prebuilt;
+#                                        packaging/prebuilt_host.sh) + .src_digest
 #   tool/nx_unpack/         nx_unpack publish dir (linux-arm64, framework-dependent)
 #   tool/bin/               zstd, xxd (the rootfs has neither; both run on the rootfs's libraries)
 #   tool/tools/             patch_interp.py, fix_globalization.py
@@ -47,6 +49,12 @@ PREBUILT_VKLIB=${S2A_PREBUILT_VKLIB:-/tmp/s2a-vklib-prebuilt/dsh_vklib}
 # NativeAOT/dotnet 进程预载会段错误，不要扩到其它阶段）。LD_PRELOAD 载入后按 S2A_SHM_DIR
 # 改写 /dev/shm 路径；未设时全部转发真 glibc 函数，零干预。
 PREBUILT_SHM=${S2A_PREBUILT_SHM:-/tmp/s2a-vklib-prebuilt/shmredirect}
+# 出包抽取段的工具宿主预编件（packaging/prebuilt_host.sh 的产物）：Oodle 款的抽取要宿主
+# 工具模式（DM_OODLE_SERVE，runtime/src/oodle_tool.c），而 guest rootfs 没有编译器，
+# `make host` 在手机上必炸（make: command not found）。预编件就位后 host_build.sh（载荷副本
+# 补丁）跳过 make；LZ5 / GLSLC 款（S2A_CS=1）载荷编不出也起不了，由补丁退 3、抽取段按
+# 直连缺口打黄（运行时现编兜底）。
+PREBUILT_HOST=${S2A_PREBUILT_HOST:-/tmp/s2a-vklib-prebuilt/host}
 ASSETS=$ROOT/app/src/main/assets
 
 # 出包硬门只要 capstone/lz4/numpy/PIL（oneclick.sh:128）+ zstandard（.nup 源）；
@@ -61,6 +69,7 @@ for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-lin
          "$PREBUILT_VKLIB/dsh_vklib.runtimeconfig.json" "$PREBUILT_VKLIB/dsh_vklib.deps.json" \
          "$PREBUILT_VKLIB/.src_digest" "$PREBUILT_VKLIB/.vkfpv" "$PREBUILT_VKLIB/libdsx.so" \
          "$PREBUILT_SHM/libshmredirect.so" "$PREBUILT_SHM/.src_digest" \
+         "$PREBUILT_HOST/s2arm-host" "$PREBUILT_HOST/.src_digest" \
          "$ROOT/design/logo-universal.png"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done
@@ -628,6 +637,78 @@ assert r.returncode == 0, f'patched stage_extract.sh syntax: {r.stderr}'
 print('patched stage_extract.sh shm redirect (LD_PRELOAD, python tree only) for the guest')
 PY
 
+# 出包抽取段的宿主工具补丁（载荷副本，Oodle 款直连抽取在手机上的根修）：
+#   tools/host_build.sh ——载荷带预编宿主（Binaries/Prepare/host/s2arm-host，prebuilt_host.sh
+#   按同一 REF 交叉编译）时：S2A_CS=0 的款（纯 Oodle，如宝可梦 Z-A）把它就位到树的
+#   build/s2arm-host 并跳过 make——guest rootfs 没有编译器，原先 make 必炸（make: command
+#   not found，任何设备同炸）；S2A_CS=1 的款（LZ5 / GLSLC，宿主要 C# 服务层）guest 编不出
+#   也起不了，退 3 交抽取段按直连缺口降级（原先报红作废整款出包）。锁语义保留：就位与
+#   并行抽取段互斥，同一把 build/.make_host.lock。桌面树没有预编件，补丁空转、原样 make。
+#   patch 只打载荷副本，assert 幂等。
+python3 - "$work/tool/s2a/tools/host_build.sh" <<'PY'
+import subprocess, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old = ("CS=${S2A_CS-1}; grep -q 'S2A_CS=1 ' \"$T/build/.host_cfg\" 2> /dev/null && CS=1\n"
+       "# 锁用仓库统一的 tools/plock.sh")
+new = ("CS=${S2A_CS-1}; grep -q 'S2A_CS=1 ' \"$T/build/.host_cfg\" 2> /dev/null && CS=1\n"
+       "# builder guest（载荷）预编宿主：Binaries/Prepare/host/s2arm-host（载荷组装期已核 ELF 与依赖）。\n"
+       "#   S2A_CS=0 的款（纯 Oodle）直接就位跳过 make——guest rootfs 没有编译器，原先 make 在这里必炸\n"
+       "#   （make: command not found，任何设备同炸）；S2A_CS=1 的款（LZ5 / GLSLC，宿主要 C# 服务层）\n"
+       "#   guest 编不出也起不了，退 3 给抽取段按直连缺口降级（运行时现编兜底）。桌面树没有这个预编件，\n"
+       "#   下面原样走 make。\n"
+       "PB=\"$T/Binaries/Prepare/host/s2arm-host\"\n"
+       "if [ -x \"$PB\" ]; then\n"
+       "  if [ \"$CS\" != 0 ]; then echo \"【黄】host_build：这款的宿主要 C# 服务层（S2A_CS=1，LZ5 / GLSLC 款），guest 载荷没有编译器与 C# 服务层，编不出——直连抽取按缺口降级，运行时现编兜底\" >&2; exit 3; fi\n"
+       "  . \"$(dirname \"$0\")/plock.sh\" || exit 1\n"
+       "  plock_take \"$T/build/.make_host.lock\" \"${S2A_HOST_LOCK_S:-600}\"; rc=$?\n"
+       "  [ $rc = 0 ] || { echo \"【红】host_build：等编宿主锁 ${S2A_HOST_LOCK_S:-600} 秒没拿到（$T/build/.make_host.lock，持锁者 $(plock_holder \"$T/build/.make_host.lock\")）\" >&2; [ $rc = 1 ] && exit 75; exit 1; }\n"
+       "  lk=$PLOCK_PID\n"
+       "  cp -f \"$PB\" \"$T/build/.s2arm-host.tmp.$$\" && mv -f \"$T/build/.s2arm-host.tmp.$$\" \"$T/build/s2arm-host\" && chmod 755 \"$T/build/s2arm-host\" || { plock_release \"$lk\"; echo \"【红】host_build：预编宿主就位失败（$PB）\" >&2; exit 1; }\n"
+       "  plock_release \"$lk\"\n"
+       "  echo \"[s2a] 宿主用预编件（guest 无编译器）：Binaries/Prepare/host/s2arm-host\"\n"
+       "  exit 0\n"
+       "fi\n"
+       "# 锁用仓库统一的 tools/plock.sh")
+assert old in s, 'host_build.sh CS marker not found'
+assert 'Binaries/Prepare/host/s2arm-host' not in s, 'host_build.sh already patched'
+open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+r = subprocess.run(['bash', '-n', p], capture_output=True, text=True)
+assert r.returncode == 0, f'patched host_build.sh syntax: {r.stderr}'
+print('patched host_build.sh prebuilt placement (CS=0 stage + CS=1 gap exit 3) for the guest')
+PY
+
+#   pack/stage_extract.sh —— host_build 退 3（上面补丁的 CS=1 缺口头）不再作废整款：把原因写进
+#   extract.log 走与「试跑 S2A_DIRECT_RUNTIME_ONLY」「extract.py 退 3」同一条直连缺口路
+#   （direct_gap.txt → 离线 0 支打黄 → 运行时首遇现编）。其它非 0 照旧红。
+python3 - "$work/tool/s2a/pack/stage_extract.sh" <<'PY'
+import subprocess, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old = ('      S2A_CS=$HCS bash "$R/tools/host_build.sh" --tree "$RN" ROOT="$RN" ) > "$W/host_build.log" 2>&1 '
+       '|| { echo "【红】$G 编译 Mac 宿主失败（$(tail -2 "$W/host_build.log" | tr \'\\n\' \' \' | cut -c1-200)）"; root_abort "$G" "$TAG"; exit 1; }')
+new = ('      S2A_CS=$HCS bash "$R/tools/host_build.sh" --tree "$RN" ROOT="$RN" ) > "$W/host_build.log" 2>&1; HBRC=$?\n'
+       '      if [ $HBRC != 0 ] && [ $HBRC != 3 ]; then echo "【红】$G 编译 Mac 宿主失败（$(tail -2 "$W/host_build.log" | tr \'\\n\' \' \' | cut -c1-200)）"; root_abort "$G" "$TAG"; exit 1; fi')
+assert old in s, 'stage_extract.sh host_build marker not found'
+assert 'HBRC' not in s, 'stage_extract.sh already patched'
+s = s.replace(old, new, 1)
+old2 = ('if [ -n "$RTO" ]; then   # 试跑：不调抽取器，按抽取缺口走（extract.py 退 3 同一条路：下面写 direct_gap.txt，直连库阶段出运行时现编空库）\n'
+        '  echo "直连库失败：试跑 S2A_DIRECT_RUNTIME_ONLY=1，不抽不预编，运行时首遇现编" > "$W/extract.log"; xrc=3\n'
+        'else')
+new2 = ('HBGAP=; [ "${HBRC:-0}" = 3 ] && HBGAP=$(grep -a \'【黄】host_build：\' "$W/host_build.log" 2> /dev/null | tail -1 | sed \'s/^.*【黄】host_build：//\')\n'
+        'if [ -n "$HBGAP" ]; then   # builder guest：宿主要 C# 服务层（LZ5 / GLSLC 款），载荷编不出——按直连缺口走（同退 3：direct_gap.txt，直连库阶段出运行时现编空库）\n'
+        '  echo "直连库失败：${HBGAP}" > "$W/extract.log"; xrc=3\n'
+        'elif [ -n "$RTO" ]; then   # 试跑：不调抽取器，按抽取缺口走（extract.py 退 3 同一条路：下面写 direct_gap.txt，直连库阶段出运行时现编空库）\n'
+        '  echo "直连库失败：试跑 S2A_DIRECT_RUNTIME_ONLY=1，不抽不预编，运行时首遇现编" > "$W/extract.log"; xrc=3\n'
+        'else')
+assert old2 in s, 'stage_extract.sh RTO marker not found'
+assert 'HBGAP' not in s
+open(p, 'w', encoding='utf-8').write(s.replace(old2, new2, 1))
+r = subprocess.run(['bash', '-n', p], capture_output=True, text=True)
+assert r.returncode == 0, f'patched stage_extract.sh syntax: {r.stderr}'
+print('patched stage_extract.sh host_build gap path (exit 3 -> direct-gap yellow) for the guest')
+PY
+
 echo ">> guest binaries + engine + fonts"
 # the rewriter lives in the prebuilt-tools tree (upstream rewriter.py prebuilt_path():
 # S2A_PREBUILT_TOOLS/rewriter/s2a-rewrite + a .source sidecar with the source digest)
@@ -731,6 +812,29 @@ SHM_SRC_DIGEST=$(shasum -a 256 "$ROOT/packaging/shmredirect/libshmredirect.c" | 
     || { echo "libshmredirect.so 预编件与源码不符（预编 $(cat "$PREBUILT_SHM/.src_digest") vs 现算 $SHM_SRC_DIGEST）：重跑 packaging/prebuilt_vklib.sh" >&2; exit 1; }
 echo "   libshmredirect .src_digest 对拍一致: ${SHM_SRC_DIGEST:0:16}…"
 echo "   内置 dsh_vklib.dll 宿主 dotnet --fp -> $VK_FP"
+
+# 出包抽取段的工具宿主预编件（Binaries/Prepare/host，prebuilt_host.sh 按同一 REF 交叉编译）：
+#   组装期核 ELF 类别 / EM_AARCH64 / PT_INTERP（设备端 patch_interp 认它）+ .src_digest 对拍
+#   （digest = packaging/hostguest 的 guest 侧 C 源；源改了没重编，红在组装不上手机）。动态
+#   依赖全量核在 prebuilt_host.sh（llvm-readelf NEEDED ⊆ libc+libm，都在载荷保留面 assert 里）；
+#   二进制真跑在 guest（真机读数见 on-device-offline-shaders change）。
+HOST_DIR=$work/tool/s2a/Binaries/Prepare/host
+mkdir -p "$HOST_DIR"
+cp "$PREBUILT_HOST/s2arm-host" "$PREBUILT_HOST/.src_digest" "$HOST_DIR/"
+chmod 755 "$HOST_DIR/s2arm-host"
+file "$HOST_DIR/s2arm-host" | grep -q "ELF 64-bit LSB.*ARM aarch64" \
+    || { echo "s2arm-host 不是 aarch64 ELF: $(file "$HOST_DIR/s2arm-host")" >&2; exit 1; }
+python3 - "$HOST_DIR/s2arm-host" <<'PY'
+import struct, sys
+b = open(sys.argv[1], 'rb').read(64)
+assert b[:4] == b'\x7fELF' and b[4] == 2 and b[5] == 1, 'ELF 头不对（要 64 位小端）'
+assert struct.unpack_from('<H', b, 18)[0] == 183, 'EM_AARCH64 才对'
+print('   s2arm-host 就位（aarch64 ELF executable，PT_INTERP 待设备端 patch_interp 改写）')
+PY
+HG_DIGEST=$(cat "$ROOT/packaging/hostguest/plat_linux.c" "$ROOT/packaging/hostguest/tool_main.c" "$ROOT/packaging/hostguest/stubs_linux.c" | shasum -a 256 | awk '{print $1}')
+[[ $HG_DIGEST == "$(cat "$HOST_DIR/.src_digest")" ]] \
+    || { echo "s2arm-host 预编件与 hostguest 源码不符（预编 $(cat "$HOST_DIR/.src_digest") vs 现算 $HG_DIGEST）：重跑 packaging/prebuilt_host.sh" >&2; exit 1; }
+echo "   s2arm-host .src_digest 对拍一致: ${HG_DIGEST:0:16}…"
 # ...and it must STILL hit after the device's guest_fix pass: guest_fix rewrites shebangs in the tool
 # tree (skipping runtime/rewriter by contract) — simulate that pass on a copy of the staged tree and
 # re-prove bundled(). A regression here strands the rewriter on the device, not in this build.
@@ -769,6 +873,11 @@ assert pb is not None and pb[1] == root + "/Binaries/Prepare/dsh_vklib", f"guest
 assert m.fp() == want, "guest_fix 后 dsh_vklib fp() != .vkfpv"
 print("   guest_fix 后 dsh_vklib prebuilt()/fp() 仍命中 ✓")
 PY
+# 工具宿主预编件过 guest_fix 不动（ELF 无 shebang，fix_shebangs 不碰）：二进制与执行位必须原样
+[[ -x $SIM/tool/s2a/Binaries/Prepare/host/s2arm-host ]] \
+    && cmp -s "$SIM/tool/s2a/Binaries/Prepare/host/s2arm-host" "$HOST_DIR/s2arm-host" \
+    || { echo "guest_fix 后 s2arm-host 被改动（不该发生：ELF 无 shebang）" >&2; exit 1; }
+echo "   guest_fix 后 s2arm-host 原样 ✓"
 rm -rf "$SIM"
 # engine.json for engine_snap(): the git-object keys, computed here with the Mac's git (the payload has no .git)
 STAGE_KEYS=$(
