@@ -293,8 +293,10 @@ jobs:
 
       - name: 预编 romfs_index（NativeAOT linux-arm64 单文件）
         run: |
+          # 九轮 CI 实测：ilc 链接不带 --sysroot，裸 x64 宿主找不到 aarch64 启动件与 -ldl/-lrt
+          # （Scrt1.o / crti.o / libdl.a / librt.a 都在 nixport sysroot，glibc 2.34+ 并库以静态档兜）
           "$S2A_ANDROID_DOTNET" publish s2arm/services/romfs_index/romfs_index.csproj \
-            -c Release -r linux-arm64 -nologo -o /tmp/s2a-prebuilt/romfs
+            -c Release -r linux-arm64 -p:SysRoot=/tmp/s2a-sysroot -nologo -o /tmp/s2a-prebuilt/romfs
           file /tmp/s2a-prebuilt/romfs/romfs_index
           file /tmp/s2a-prebuilt/romfs/romfs_index | grep -q "ELF 64-bit LSB.*ARM aarch64" \
             || { echo "romfs_index 不是 linux aarch64 ELF" >&2; exit 1; }
