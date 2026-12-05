@@ -25,21 +25,7 @@ val jniLibsDir = rootProject.layout.projectDirectory.dir("../packaging/android-a
 // the build before it, so every build carries the machine's debug key (the same key the single-page
 // s2a-builder was signed with — an update whose signature differs is refused by Android). Upstream's
 // own keystore (~/.android/nx2android.keystore) is deliberately NOT used here: this app's identity is
-// com.s2a.builder, and its installed base is signed with the debug key.
-
-// The list of the games the porter knows (docs/PORT_CHECKLIST.md): the build page shows it, so the
-// doc goes into the app's assets. The doc is made from the profiles (docs/gen_tables.py) and copied
-// here at build time: the app shows the list of the commit it was built from, and the repo keeps one
-// copy of the list, not two. (s2a-builder has no such doc yet: the copy is a no-op and the page says
-// it has nothing to show — GameListContent.load tolerates the missing asset.)
-val gameListAssets = layout.buildDirectory.dir("generated/gameList")
-val copyGameList by tasks.registering(Copy::class) {
-    from(rootProject.file("../docs/PORT_CHECKLIST.md"))
-    into(gameListAssets.get().asFile.resolve("docs"))
-    rename { "port_checklist.md" }
-}
-
-tasks.named("preBuild").configure { dependsOn(copyGameList) }
+// com.s2arm.builder, and its installed base is signed with the debug key.
 
 // The overlay's pixel font (the pause menu and the frame-rate counter draw with it): an app asset,
 // not payload. A -PnoPayload quick build needs it just the same - without it the overlay falls back
@@ -60,7 +46,12 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.s2a.builder"
+        // rebrand-s2arm-builder（2026-12-05 拍板）：com.s2a.builder → com.s2arm.builder。旧包与新包
+        // 互斥、数据不迁移（一台设备、零外部用户、数据可再生——现在改是最便宜时机）；升级设备卸旧
+        // 装新，旧包私有目录（keys / payload 缓存 / 台账）随卸载丢弃，首启按全新安装走引导。
+        // 内部代码包名 com.nx.android 不动；FileProvider / DocumentsProvider authority 是
+        // ${applicationId}.* 自动跟随。
+        applicationId = "com.s2arm.builder"
         minSdk = 26
         // SDK 29 from the platform enforces W^X for app data: the guest programs under files/rootfs could not
         // be exec'd at all. The app is not on Google Play (it ships as an APK from the project's releases).
@@ -74,8 +65,6 @@ android {
 
     sourceSets {
         getByName("main") {
-            // The list of the games the porter knows: copied into the assets by the task above
-            assets.srcDir(gameListAssets.get().asFile)
             // The payload (the environment in one archive, the driver): built by packaging/android-apk/build_assets.py.
             // -PnoPayload leaves it out: a quick build of the app itself, for a phone that already has the
             // environment unpacked (the unpacked tree is in the app's own folder, so it survives the update).
@@ -116,7 +105,7 @@ android {
     }
 
     buildTypes {
-        // The machine's debug key (see the note at the top): the installed com.s2a.builder base is signed
+        // The machine's debug key (see the note at the top): the installed com.s2arm.builder base is signed
         // with it, so an update installs over it. The app is not on Google Play.
         getByName("debug") { signingConfig = signingConfigs.getByName("debug") }
         release {
@@ -218,9 +207,3 @@ val checkArchitectureBoundaries by tasks.registering {
 }
 
 tasks.named("check") { dependsOn(checkArchitectureBoundaries) }
-
-// The assets are merged before the preBuild runs when the build is only asked for the assets: the
-// merge task waits for the copy itself, so the list is in the APK whatever the task graph looks like.
-tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach {
-    dependsOn(copyGameList)
-}

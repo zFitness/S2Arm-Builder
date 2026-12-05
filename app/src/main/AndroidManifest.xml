@@ -60,15 +60,18 @@
             android:name="com.android.app.gamemode.performance.enabled"
             android:value="true" />
 
-        <!-- The shell: the library, the builds and the settings — and the root of the app's own task.
-             singleTop, not standard: a home-screen shortcut's intent lands in onNewIntent when the library
-             is at the front, instead of stacking a second library page. (singleTask would finish the game
-             page above it whenever the launcher icon brought the task forward — that mode belongs to the
-             game page, which is a page of this same task.) -->
+        <!-- The shell: the builds page, the about-and-settings page and the guided setup — and the root of
+             the app's own task. singleTop, not standard: a home-screen shortcut's intent lands in onNewIntent
+             when the shell is at the front, instead of stacking a second shell page. (singleTask would finish
+             the page above it whenever the launcher icon brought the task forward.) -->
+        <!-- 竖屏锁（portrait-three-page-shell，拍板 Q7）：本 app 无内嵌游戏页，上游锁横屏的理由
+             （横屏游戏画面 + 手柄布局）不成立；整个 app 锁竖屏正向（portrait，非 userPortrait——
+             不跟随传感器 180° 翻转）。与上游的差异：上游壳带游戏页必须 sensorLandscape。
+             configChanges 全量声明保留（Compose 自绘 UI 不依赖重建；方向已被锁，该声明只是防御），
+             不加 setRequestedOrientation（两处锁会打架，manifest 一处是唯一真值）。 -->
         <activity
             android:name=".MainActivity"
             android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape"
             android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|layoutDirection|colorMode|fontWeightAdjustment|fontScale"
             android:exported="true"
             android:label="@string/app_name">

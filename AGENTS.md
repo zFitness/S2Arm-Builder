@@ -2,7 +2,7 @@
 
 ## 这个仓是什么
 
-- 安卓单页 app（applicationId `com.s2a.builder`；内部历史包名 `com.nx.android` 不动）：经 `payload.pkg` 装载 S2Arm 出包管线，让平板/手机无电脑构建并运行 Switch 游戏移植包。
+- 安卓单页 app（applicationId `com.s2arm.builder`，2026-12-05 从 `com.s2a.builder` 迁来，旧包数据不迁移；内部历史包名 `com.nx.android` 不动）：经 `payload.pkg` 装载 S2Arm 出包管线，让平板/手机无电脑构建并运行 Switch 游戏移植包。
 - 上游引擎仓 `~/mygitworks/S2Arm` **内容只读**：适配一律打在 payload 副本 / 本仓 packaging，不改 S2Arm 仓任何文件。
 
 ## 构建链（按序，两处环境坑）
@@ -22,13 +22,13 @@
    ```
    输入缓存位置见脚本头注释（NX2A_CACHE / S2ARM_REPO / S2A_ENGINE 等环境变量）；`payload.pkg` / stamp / manifest 被 .gitignore，不入库是仓库约定。
 3. 出 builder APK（本仓）：`JAVA_HOME=<JBR> ./gradlew assembleDebug`。
-4. 装机验证：`adb install -r` 到两台设备 → 冷启动让 payload 重解包 → `adb shell run-as com.s2a.builder` 下核对 `files/tool/s2a/engine.json` 的 commit。
+4. 装机验证：`adb install -r` 到设备 → 冷启动让 payload 重解包 → `adb shell run-as com.s2arm.builder` 下核对 `files/tool/s2a/engine.json` 的 commit。（旧包 com.s2a.builder 已弃：两包互斥，升级设备先 `adb uninstall com.s2a.builder` 再装新包。）
 
 ## 硬约束
 
 - 不 push 任何远端；S2Arm 仓不做任何 git 写操作（`status` / `log` 只读可以）。
 - 游戏文件、密钥、存档不进仓、不进 issue / gist / 评论。
-- 设备上 `files/build/out/android-releases` 是 `--reuse-from` 硬链源，不许清。
+- 设备上 `files/build/out/android-releases` 是旧契约（每款 APK）的 `--reuse-from` 硬链源，新契约（两件套交付，swap-delivery-to-two-piece）已不使用；包名迁移卸旧装新后该目录随旧包丢弃，无需保留。
 - 游戏包（`org.s2arm.game.*`）与用户源文件（.nsp/.xci）不碰。
 
 ## skill 加载路由（按需，不重复其内容）

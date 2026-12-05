@@ -33,7 +33,7 @@ S2ARM_REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
 # 4b0f4c42），app 侧按 change swap-delivery-to-two-piece 迁移。后续同步上游：改这里 + 重走
 # on-device-offline-shaders 偏差 1 的锚点清单（roots.sh 三补丁 / BUILD_ENV_ALLOWED marker /
 # 裁剪保留面 / REQ_SDK / engine.json 阶段键）。
-S2ARM_REF=${S2ARM_REF:-b28ade173a3ed0f9193ed7e2f091ae445d8de520}
+S2ARM_REF=${S2ARM_REF:-134f7c8f335fef6f495d4e9cec6febe06e4c7868}   # = v0.7.0（上游首个 0.7 发版；2026-12-05 用户拍板升级测试。锚点清单已走查：BUILD_ENV_ALLOWED marker/roots.sh 三补丁锚/REQ_SDK 10.0.403/裁剪面/adapter.deliver 签名 全部原样）
 S2A_ENGINE=${S2A_ENGINE:-/tmp/s2a-engine}
 S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
@@ -46,7 +46,8 @@ PY_DEPS="capstone==5.0.7 lz4==4.4.5 numpy==2.4.2 Pillow==12.3.0 zstandard==0.25.
 
 for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-linux-arm64.tar.gz" \
          "$S2A_ENGINE/universal-unsigned.apk" "$S2A_ENGINE/identity.json" \
-         "$PAYLOAD_BIN/s2a-rewrite" "$PAYLOAD_BIN/nx_unpack/nx_unpack" "$PAYLOAD_BIN/zstd" "$PAYLOAD_BIN/xxd" "$PAYLOAD_BIN/xz"; do
+         "$PAYLOAD_BIN/s2a-rewrite" "$PAYLOAD_BIN/nx_unpack/nx_unpack" "$PAYLOAD_BIN/zstd" "$PAYLOAD_BIN/xxd" "$PAYLOAD_BIN/xz" \
+         "$ROOT/design/logo-universal.png"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done
 # 通用 App 的签名钥：apk_sign.py 机器钥（~/.s2arm/android/signing-key.json，sign 时自生成），
@@ -679,6 +680,14 @@ mkdir -p "$work/tool/s2a/Binaries/Android/engine"
 # （apk_sign.py 机器钥；对齐/校验闸见下面签名段）。文件名沿用上游产物名，签名事实见签名段注释。
 cp "$S2A_ENGINE/universal-unsigned.apk" "$S2A_ENGINE/identity.json" \
    "$work/tool/s2a/Binaries/Android/engine/"
+# 品牌补丁（rebrand-s2arm-builder）：通用 App 图标随本仓品牌——arsc 里 drawable/ic_launcher +
+# ic_s2arm 的文件条目就地改指 PNG 并塞入品牌图（rebrand_universal.py，结构断言全过才动笔，
+# 回读自验不过 = 组载荷红）。label 与包名维持上游不动（上游地盘，长期方案是提给上游）。
+# 补丁动了条目布局，之后照旧 zipalign → 签名 → 双闸（下面，顺序不能倒）。
+python3 "$ROOT/packaging/payload-tools/rebrand_universal.py" \
+    "$work/tool/s2a/Binaries/Android/engine/universal-unsigned.apk" \
+    --icon "$ROOT/design/logo-universal.png" \
+    || { echo "通用 App 图标品牌补丁失败（rebrand_universal.py，需 Pillow 的 python3）" >&2; exit 1; }
 BT=$(ls "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" 2> /dev/null | sort -V | tail -1)
 ZIPALIGN="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/$BT/zipalign"
 ENG_APK=$work/tool/s2a/Binaries/Android/engine/universal-unsigned.apk
