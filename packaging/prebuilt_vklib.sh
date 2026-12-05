@@ -120,7 +120,36 @@ cp "$OUT/dsx/linux/libdsx.so" "$STAGE/libdsx.so"
 "$CLANG/llvm-strip" --strip-debug "$STAGE/libdsx.so"   # 载荷不带调试段（engine 二进制同口径）；动态符号保留
 chmod 755 "$STAGE/dsh_vklib" "$STAGE/libdsx.so"
 
-# ---- ⑤ verify (all red here = stop, nothing ships) ------------------------------------------
+# ---- ⑤ libshmredirect.so: /dev/shm 重定向（LD_PRELOAD） --------------------------------------
+# 真机根因（Y700，v0.7.0 载荷刷新日志 + split.log 抓取）：安卓的 /dev/shm 是 root:root 0000，
+# glibc 的 POSIX 具名信号量（sem_open）与 shm_open 都落在 /dev/shm 下面，Python multiprocessing
+# 两处都要它（ProcessPoolExecutor 的队列锁 SemLock、mp.Value 的 heap.Arena）——抽取阶段
+# shader_split.py 在建进程池一步 FileNotFoundError 退 3、nxsh_extract.py 开工即
+# PermissionError，整条直连链在手机上永远「离线 0 支、运行时首遇现编」。
+# 桌面三平台都有可写的共享内存目录，引擎代码本身没错；补这块 = 给 guest 环境补上桌面已有的
+# 前提：LD_PRELOAD 这一个 .so，把 /dev/shm 下的一切路径改写到 S2A_SHM_DIR（App 私有可写目录）。
+# S2A_SHM_DIR 未设时 .so 完全不干预（开发机无害）。sem_open / shm_open 不能转发给 glibc
+# （它无条件再加 /dev/shm 前缀），在 shim 里按 glibc 同款布局自实现：S2A_SHM_DIR 下的文件
+# MAP_SHARED + pshared 信号量（futex 打在共享映射上，不要求 tmpfs）。
+SHMSRC=$(cd "$(dirname "$0")/shmredirect" && pwd -P)/libshmredirect.c
+[[ -f $SHMSRC ]] || { echo "缺 shim 源码: $SHMSRC" >&2; exit 1; }
+rm -rf "$OUT/shmredirect" && mkdir -p "$OUT/shmredirect"
+"$CLANG/clang" --target=aarch64-linux-gnu --sysroot=$SYSROOT \
+    --gcc-install-dir=$SYSROOT/usr/lib/gcc/aarch64-linux-gnu/14 -fuse-ld=lld \
+    -O2 -fPIC -shared -Wall -Wextra -o "$OUT/shmredirect/libshmredirect.so" "$SHMSRC" \
+    || { echo "libshmredirect.so 交叉编译失败" >&2; exit 1; }
+"$CLANG/llvm-strip" --strip-debug "$OUT/shmredirect/libshmredirect.so"
+file "$OUT/shmredirect/libshmredirect.so" | grep -q "ELF 64-bit LSB shared object, ARM aarch64" \
+    || { echo "libshmredirect.so 不是 aarch64 ELF shared object" >&2; exit 1; }
+NEED=$("$CLANG/llvm-readelf" -d "$OUT/shmredirect/libshmredirect.so" | grep -c "NEEDED.*libc\.so\.6")
+[[ $NEED == 1 ]] || { echo "libshmredirect.so 动态依赖不对（只许 libc）" >&2; exit 1; }
+for sym in sem_open sem_unlink shm_open shm_unlink; do
+    "$CLANG/llvm-nm" -D --defined-only "$OUT/shmredirect/libshmredirect.so" | grep -q " $sym\$" \
+        || { echo "libshmredirect.so 缺导出: $sym" >&2; exit 1; }
+done
+chmod 755 "$OUT/shmredirect/libshmredirect.so"
+
+# ---- ⑥ verify (all red here = stop, nothing ships) ------------------------------------------
 echo ">> verify"
 # libdsx: ELF / deps / ABI exports (dsx_abi.h's NXGAL_API set, all `nxgal_`)
 file "$STAGE/libdsx.so" | grep -q "ELF 64-bit LSB shared object, ARM aarch64" \

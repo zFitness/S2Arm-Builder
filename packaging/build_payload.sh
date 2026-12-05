@@ -41,6 +41,10 @@ S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
 # on-device-offline-shaders P1 的预编内置件目录（packaging/prebuilt_vklib.sh 的产物）
 PREBUILT_VKLIB=${S2A_PREBUILT_VKLIB:-/tmp/s2a-vklib-prebuilt/dsh_vklib}
+# /dev/shm 重定向 shim（同脚本第 ⑤ 节）：安卓 /dev/shm root:root 0000，glibc POSIX 具名信号量与
+# Python multiprocessing / .NET 具名同步都要它——抽取阶段 shader_split / nxsh_extract 开工即死，
+# 直连库永远「离线 0 支」。LD_PRELOAD 载入后按 S2A_SHM_DIR 改写 /dev/shm 路径；未设时零干预。
+PREBUILT_SHM=${S2A_PREBUILT_SHM:-/tmp/s2a-vklib-prebuilt/shmredirect}
 ASSETS=$ROOT/app/src/main/assets
 
 # 出包硬门只要 capstone/lz4/numpy/PIL（oneclick.sh:128）+ zstandard（.nup 源）；
@@ -54,6 +58,7 @@ for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-lin
          "$PREBUILT_VKLIB/dsh_vklib" "$PREBUILT_VKLIB/dsh_vklib.dll" \
          "$PREBUILT_VKLIB/dsh_vklib.runtimeconfig.json" "$PREBUILT_VKLIB/dsh_vklib.deps.json" \
          "$PREBUILT_VKLIB/.src_digest" "$PREBUILT_VKLIB/.vkfpv" "$PREBUILT_VKLIB/libdsx.so" \
+         "$PREBUILT_SHM/libshmredirect.so" \
          "$ROOT/design/logo-universal.png"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done
@@ -589,6 +594,38 @@ assert r.returncode == 0, f'patched roots.sh syntax: {r.stderr}'
 print('patched roots.sh prune (keep-current-only, foreground rm) for the guest')
 PY
 
+# /dev/shm 重定向（on-device-offline-shaders 抽取段）：安卓 guest 的 /dev/shm 是 root:root 0000，
+# glibc POSIX 具名信号量（sem_open）与 Python multiprocessing 的共享内存堆都落它下面——真机实测
+# 抽取阶段 shader_split.py 建进程池一步 FileNotFoundError 退 3、nxsh_extract.py 开工即
+# PermissionError，整条直连链永远「离线 0 支、运行时首遇现编」。桌面上 /dev/shm 可写，引擎代码
+# 本身没错，所以补环境不补引擎：只在本阶段进程树里 LD_PRELOAD libshmredirect.so（见
+# packaging/shmredirect/libshmredirect.c 头注），把 /dev/shm 路径改写到 S2A_SHM_DIR（可写目录）。
+# 只罩抽取链（全是 Python，真机实测进程池正常）：nx_unpack / dsh_batch 是 dotnet，对 libc 插桩
+# 敏感（真机实测全局预载段错误），stage_direct / package 的进程树一律不带。桌面上 tool/lib 没有
+# 这个 .so，补丁整段空转，可原样提上游。补丁只打载荷副本，assert 幂等。
+python3 - "$work/tool/s2a/pack/stage_extract.sh" <<'PY'
+import subprocess, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old = 'CUR=$(root_cur "$G"); [ -n "$CUR" ] && { [ -d "$CUR/romfs" ] || [ -f "$CUR/romfs.std" ]; }'
+new = ('# 安卓 guest 的 /dev/shm 是 root:root 0000（glibc POSIX 具名信号量 + Python multiprocessing '
+       '共享内存堆）：\n# 只在本阶段进程树里经 libshmredirect.so（LD_PRELOAD）把 /dev/shm 改写到可写目录。'
+       '抽取链全是\n# Python；dotnet（nx_unpack / dsh_batch）对 libc 插桩敏感，别的阶段一律不罩。'
+       '桌面上没有这个\n# .so，整段空转。\n'
+       'SHM_LIB=$(dirname "$R")/lib/libshmredirect.so\n'
+       'if [ -f "$SHM_LIB" ]; then\n'
+       '  S2A_SHM_DIR=${S2A_SHM_DIR:-${TMPDIR:-/tmp}/s2a-shm}; export S2A_SHM_DIR\n'
+       '  mkdir -p "$S2A_SHM_DIR" 2> /dev/null || :\n'
+       '  LD_PRELOAD="$SHM_LIB${LD_PRELOAD:+:$LD_PRELOAD}"; export LD_PRELOAD\n'
+       'fi\n' + old)
+assert old in s, 'stage_extract.sh shm marker not found'
+assert 'SHM_LIB=$(dirname "$R")' not in s, 'stage_extract.sh shm already patched'
+open(p, 'w', encoding='utf-8').write(s.replace(old, new, 1))
+r = subprocess.run(['bash', '-n', p], capture_output=True, text=True)
+assert r.returncode == 0, f'patched stage_extract.sh syntax: {r.stderr}'
+print('patched stage_extract.sh shm redirect (LD_PRELOAD, python tree only) for the guest')
+PY
+
 echo ">> guest binaries + engine + fonts"
 # the rewriter lives in the prebuilt-tools tree (upstream rewriter.py prebuilt_path():
 # S2A_PREBUILT_TOOLS/rewriter/s2a-rewrite + a .source sidecar with the source digest)
@@ -668,6 +705,23 @@ PY
 HOST_DOTNET=$(bash "$REFREPO/android/cs/build.sh" --print-dotnet | tail -1)
 VK_FP=$(cd "$VK_DIR" && env DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 "$HOST_DOTNET" dsh_vklib.dll --fp)
 [[ $VK_FP =~ ^[0-9a-f]{16}$ ]] || { echo "宿主 dotnet 跑不动内置 dsh_vklib.dll --fp: '$VK_FP'" >&2; exit 1; }
+
+# /dev/shm 重定向 shim（LD_PRELOAD，只由 stage_extract.sh 的补丁在抽取链进程树里挂载；见
+# packaging/shmredirect/libshmredirect.c 头注）：拷进 tool/lib，组装期核 ELF 类别 + 仅依赖 libc +
+# 关键导出在（导出与依赖的完整核在 prebuilt_vklib.sh 第 ⑤/⑥ 节）。
+mkdir -p "$work/tool/lib"
+cp "$PREBUILT_SHM/libshmredirect.so" "$work/tool/lib/libshmredirect.so"
+chmod 755 "$work/tool/lib/libshmredirect.so"
+[[ -s "$work/tool/lib/libshmredirect.so" ]] || { echo "libshmredirect.so 没拷到位（重跑 packaging/prebuilt_vklib.sh）" >&2; exit 1; }
+file "$work/tool/lib/libshmredirect.so" | grep -q "ELF 64-bit LSB shared object, ARM aarch64" \
+    || { echo "libshmredirect.so 不是 aarch64 ELF shared object: $(file "$work/tool/lib/libshmredirect.so")" >&2; exit 1; }
+python3 - "$work/tool/lib/libshmredirect.so" <<'PY'
+import struct, sys
+b = open(sys.argv[1], 'rb').read(64)
+assert b[:4] == b'\x7fELF' and b[4] == 2 and b[5] == 1, 'ELF 头不对（要 64 位小端）'
+assert struct.unpack_from('<H', b, 18)[0] == 183, 'EM_AARCH64 才对'
+print('   libshmredirect.so 就位（aarch64 ELF shared object）')
+PY
 echo "   内置 dsh_vklib.dll 宿主 dotnet --fp -> $VK_FP"
 # ...and it must STILL hit after the device's guest_fix pass: guest_fix rewrites shebangs in the tool
 # tree (skipping runtime/rewriter by contract) — simulate that pass on a copy of the staged tree and
