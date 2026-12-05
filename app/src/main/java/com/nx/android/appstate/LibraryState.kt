@@ -61,6 +61,13 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 库里的卡：一个游戏一张 */
     var games by mutableStateOf(listOf<GameEntry>()); private set
 
+    /** 图标缓存的代数（on-device-builder-source-scan 定案 3）：后台取到一款图标就 +1，
+     *  行上的图标随它重读（列表先出、图标后台逐款补上） */
+    var iconEpoch by mutableStateOf(0); private set
+
+    /** 图标后台取到一批：行图标重读 */
+    fun bumpIcons() { iconEpoch++ }
+
     /**
      * 卡片墙（library-emulator-ui）：设备联合推导的五态卡列表，随库扫描一起发布。
      * 单一事实源在设备（Games 目录扫描 × PackageManager × 构建会话），本地台账只补元数据。

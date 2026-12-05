@@ -31,6 +31,7 @@ class LibraryBoardScanner @Inject constructor(
     private val paths: AppPaths,
     private val placedStore: PlacedGamesStore,
     private val gameApps: GameAppLauncher,
+    private val iconStore: com.nx.android.data.GameIconStore,
 ) {
     /** 导入文件夹：交付目的地的真实位置（通用 App 未装时 builder 先建树） */
     private val importDir: File get() = paths.universalImportDir
@@ -71,10 +72,21 @@ class LibraryBoardScanner @Inject constructor(
     fun scanPlaced(): Map<String, PlacedGame> = placedStore.all()
 
     /**
-     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）：通用 App 装了用它的图标（游戏的图标在
-     * 通用 App 库页，builder 不再从每款 APK 解）；没装 → null（卡片用占位图）。图标失败不影响状态机。
+     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）：① 图标缓存（扫描期离线取的 / 已构建款从
+     * 就位目录自愈补的——on-device-builder-source-scan 定案 3，每款自己的图标）；② 通用 App 装了
+     * 用它的图标兜底；都没有 → null（占位图）。图标失败不影响状态机。
      */
     fun iconFor(card: LibraryCard, maxSize: Int): Bitmap? {
+        iconStore.current(card.titleId)?.let { path ->
+            decode(path, maxSize)?.let { return it }
+        }
+        // 已构建 / 已交付款的自愈：就位目录里本来有 icon.jpg，缓存没有就补一份（下次直接命中缓存）
+        card.placed?.let { placed ->
+            val icon = File(placed.path, "icon.jpg")
+            if (icon.isFile && iconStore.ensureFrom(card.titleId, icon)) {
+                decode(iconStore.current(card.titleId) ?: icon, maxSize)?.let { return it }
+            }
+        }
         if (!gameApps.universalReady()) return null
         return runCatching {
             context.packageManager.getApplicationIcon(GameAppLauncher.UNIVERSAL_PACKAGE)
@@ -90,4 +102,17 @@ class LibraryBoardScanner @Inject constructor(
         drawable.draw(canvas)
         return bitmap
     }
+
+    private fun decode(file: File, maxSize: Int): Bitmap? = runCatching {
+        val opts = android.graphics.BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+            android.graphics.BitmapFactory.decodeFile(file.absolutePath, this)
+            val w = outWidth.coerceAtLeast(1); val h = outHeight.coerceAtLeast(1)
+            var sample = 1
+            while (w / sample > maxSize * 2 || h / sample > maxSize * 2) sample *= 2
+            inJustDecodeBounds = false
+            inSampleSize = sample
+        }
+        android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts)
+    }.getOrNull()
 }

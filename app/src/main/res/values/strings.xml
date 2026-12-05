@@ -66,6 +66,8 @@
     <string name="runner_killed">[RED] the port was killed by signal %1$s (the system took the memory: free some and start it again)</string>
     <string name="runner_resume">The same input as the last build: resuming from where it stopped</string>
     <string name="runner_fresh_workspace">A new input: the workspace is wiped and the build starts from scratch (finished releases are kept)</string>
+    <string name="runner_staged_files">Staged %1$d source files for this game (base / update / DLC only)</string>
+    <string name="runner_staged_fallback">Could not stage this game\'s files: falling back to the whole source folder (the packaging will identify the game itself)</string>
     <string name="onb_step_of">Step %1$s of %2$s</string>
     <string name="onb_later">Later</string>
     <string name="onb_welcome">Welcome to %1$s</string>
@@ -327,17 +329,14 @@
     <string name="builds_choose_game_file">Choose a game file</string>
     <string name="scan_found_games">Found %1$d games in this folder</string>
     <string name="scan_progress">Identifying %1$d/%2$d…</string>
-    <string name="scan_add_selected">Add selected (%1$d)</string>
-    <string name="scan_with_update"> (update %1$s)</string>
-    <string name="scan_row_files">%1$d files</string>
-    <string name="scan_row_dlc">, %1$d DLC</string>
-    <string name="scan_unsupported">Unsupported (not AArch64)</string>
+    <string name="scan_progress_current">Identifying %1$s (%2$s s)</string>
     <string name="scan_cancelled">Scan cancelled</string>
-    <string name="scan_added">Added %1$d games</string>
     <string name="scan_err_no_candidates">No game files (.nsp / .xci / .nsz / .xcz) in this folder.</string>
     <string name="scan_err_all_failed">None of the files could be identified. Check that prod.keys is valid (choose it again on the build page).</string>
     <string name="scan_err_env">The environment is not ready yet: finish the environment setup first, then scan.</string>
     <string name="scan_err_keys">No prod.keys yet: identifying a game reads its content. Choose your keys once on the build page first.</string>
+    <string name="scan_added_counts">%1$d new, %2$d refreshed. Every game found is registered with its source folder — build one to make it playable.</string>
+    <string name="lib_go_builds">Go build</string>
     <string name="builds_target">Target</string>
     <string name="builds_source">Source: %1$s</string>
     <string name="builds_change">Change</string>
@@ -374,6 +373,7 @@
     <string name="build_history_unavailable">Build could not start because its history could not be saved.</string>
     <string name="builds_source_missing">Choose the game source file again to rebuild.</string>
     <string name="builds_history_seconds">%1$s min %2$s s</string>
+    <string name="builds_game_history">Past builds of this game</string>
     <string name="builds_build_again">Build again</string>
     <string name="builds_needs_storage">The app needs the all-files permission to read the game file</string>
     <string name="lib_run_config">Run configuration</string>
@@ -385,9 +385,9 @@
     <string name="lib_needs_status_experimental">experimental port</string>
     <string name="lib_experimental">Experimental port</string>
     <string name="lib_game_still_running">“%1$s” is running — its picture is back in front; nothing was started</string>
-    <string name="lib_empty_title">No build records yet</string>
-    <string name="lib_empty_hint">Pick a game file on the build page; it shows up here right away.</string>
-    <string name="lib_empty_build">Build the first game</string>
+    <string name="lib_empty_title">No games yet</string>
+    <string name="lib_empty_hint">Scan a folder on the Library page to import; the games you add show up here.</string>
+    <string name="lib_empty_go_library">Scan on the Library page</string>
     <!-- The card wall's five states (library-emulator-ui) plus the failure state -->
     <string name="card_state_not_built">Not built</string>
     <string name="card_state_building">Building</string>
@@ -912,7 +912,19 @@
 
     <!-- portrait-three-page-shell: the three-page shell and the new features -->
     <string name="app_tab_builds_nav">Builds</string>
+    <string name="app_tab_library">Library</string>
     <string name="app_tab_about_settings">About &amp; Settings</string>
+
+    <!-- on-device-builder-source-scan: the library page (scan-import + registered games) -->
+    <string name="lib_page_title">Game library</string>
+    <string name="lib_scan_import">Add a folder</string>
+    <string name="lib_add_dir">Add a folder</string>
+    <string name="lib_scan_hint">Pick a folder holding game files (.nsp / .xci / .nsz / .xcz). Every game found in it is paired with its updates and DLC and lands in the library right away.</string>
+    <string name="lib_games_title">All games</string>
+    <string name="lib_games_hint">Built and not-built alike; the build button starts one right here.</string>
+    <string name="lib_page_empty_hint">Nothing here yet: scan a folder of games to import.</string>
+    <string name="lib_row_dir">Folder: %1$s</string>
+    <string name="lib_registered_empty">Nothing registered yet</string>
     <string name="onb_universal">Universal app</string>
     <string name="onb_universal_ready">The universal app is installed - the games live in it</string>
     <string name="onb_universal_missing">The universal app is not installed yet: one install, then every game imports itself on delivery</string>

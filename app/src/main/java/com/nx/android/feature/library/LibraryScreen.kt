@@ -36,6 +36,7 @@ import com.nx.android.core.ui.PreviewSurface
 import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.theme.NxPalette
 import com.nx.android.domain.CardState
+import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
 import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.LibraryLogic
@@ -62,7 +63,8 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
                     onRequest: (PickerRequest) -> Unit, onGoBuild: () -> Unit,
                     onOpenRecord: (String) -> Unit = {},
                     currentStamp: String = "",
-                    uiState: LibraryUiState? = null, viewModel: LibraryViewModel? = null) {
+                    uiState: LibraryUiState? = null, viewModel: LibraryViewModel? = null,
+                    onGoLibrary: () -> Unit = {}) {
 
     // a port ends: the cards' statuses are re-read
     LaunchedEffect(port.phase) { viewModel?.refresh() ?: lib.rescan() }
@@ -80,9 +82,6 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
     LaunchedEffect(cards.size) { viewModel?.selectHero(heroIndex, cards.size) ?: lib.selectHero(heroIndex, cards.size) }
 
     val locale = LocalAppLocale.current
-
-    // 网格列数（D1 的公式，竖屏 360–420dp → 2 列，平板竖屏 → 3–4 列）：分行的分母与它一致
-    val columns = maxOf(2, (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 48) / 190)
 
     /**
      * 构建 / 重试：源文件在就直接带过去；不在了（玩家把它挪走腾空间去了）就请他重新选一个。
@@ -104,9 +103,6 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
                 }))
         }
     }
-
-    // 取消构建要先问一句（与构建页同一个问法）：这会掐掉正在跑的构建，误点了就没了
-    var confirmCancel by remember { mutableStateOf(false) }
 
     /**
      * 点卡片本体（迭代轮交互修正：与「玩」分离）：已构建 / 已交付 → 详情抽屉（不跳转、
@@ -141,9 +137,24 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
         }
     }
 
+    /**
+     * 点行（定案 1：构建任务列表，一行一款）：打开该游戏最近一局的构建详情（历次记录在详情里）。
+     * 会话记录找不到（很久以前的交付）回既有行为——详情抽屉。
+     */
+    fun openGameTasks(card: LibraryCard) {
+        val rec = port.history.filter { r ->
+            lib.entryOf(File(r.game))?.titleId.equals(card.titleId, ignoreCase = true) ||
+                GameIdentity.titleIdIn(File(r.game).name).equals(card.titleId, ignoreCase = true)
+        }.maxByOrNull { it.startedAt }
+        if (rec != null) onOpenRecord(rec.id) else bodyAction(card)
+    }
+
+    // 取消构建要先问一句（与构建页同一个问法）：这会掐掉正在跑的构建，误点了就没了
+    var confirmCancel by remember { mutableStateOf(false) }
+
     val libraryActions = LibraryActions(
         onSelect = { i -> viewModel?.selectHero(i, cards.size) ?: lib.selectHero(i, cards.size) },
-        onBody = { card -> bodyAction(card) },
+        onBody = { card -> openGameTasks(card) },   // 点行 = 构建任务详情（历次记录在里面，定案 1）
         onAction = { card -> primaryAction(card) },
         onPlay = { card -> card.placed?.let { actions.onPlayPlaced(it) } },
         onUpdate = { card -> buildCard(card) },
@@ -155,30 +166,16 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
             // 日志在构建页（历史里有那一局）：目标带上失败那局的源
             onGoBuild()
         },
-        onEmptyBuild = {
-            // 空态引导（spec：发起首个构建）：主入口 = 选游戏文件夹 → 扫描建卡
-            //（on-device-builder-source-scan）；Switch 2 源目录直接当目标构建（上游另有通道）
-            onRequest(PickerRequest(PickerMode.DIR, emptySet(), File("/storage"),
-                locale.str(R.string.builds_choose_game_folder),
-                onPicked = { d ->
-                    if (isDirectSourceDir(d)) {
-                        viewModel?.setBuildTarget(d) ?: run { lib.buildsTarget = d }
-                        onGoBuild()
-                    } else {
-                        viewModel?.scan?.start(d)
-                    }
-                }))
-        },
+        onGoLibrary = onGoLibrary,   // 库区为空的引导：显式跳游戏库页（页面结构定案，见下）
     )
 
     LibraryContent(
         cards = cards,
-        heroIndex = heroIndex,
-        columns = columns,
         // 构建中卡片的实时阶段 / 进度：PortState 直读，与构建页日志同源（R3 的 --events 流）
         liveStage = port.stageName,
         liveProgress = port.progress,
         iconLoader = { card, size -> lib.cardIcon(card, size) },
+        iconEpoch = lib.iconEpoch,
         // 自动安装链（build-to-play-automation）：已就位卡的链状态（安装中 / 失败原因）
         chainOf = { card -> actions.autoInstallOf(card.titleId) },
         actions = libraryActions,
@@ -206,30 +203,30 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
 }
 
 /**
- * 库页画的那一层（并入构建页后）：空态或卡片墙。
- *
- * 无状态——只有卡片列表、选中项与动作；状态从哪来（设备联合推导、还是在构建）与动作要
- * 做什么（拉起通用 App、把目标交给构建工作流），都由外面给。所以预览可以拿假数据单独看它。
+ * 构建页的游戏区（只放**有构建状态**的款——on-device-builder-source-scan 定案 1）：一张
+ * 「构建任务」列表，一行一款，排序 = 构建中 → 失败 → 已构建/已交付（按最近构建时间倒序）；
+ * 未构建的款只住游戏库页。行完全统一（[GameRow]：固定高度 / 进度槽常驻 / 至多一个主按钮）。
+ * 主页不再有 History 段——历次构建在点行进去的构建详情里。
  */
 @Composable
 internal fun LibraryContent(
     cards: List<LibraryCard>,
-    heroIndex: Int,
-    columns: Int,
     liveStage: String,
     liveProgress: Float,
     iconLoader: (LibraryCard, Int) -> Bitmap?,
+    iconEpoch: Int = 0,
     chainOf: (LibraryCard) -> BuildToPlayCoordinator.Ui?,
     actions: LibraryActions,
     currentStamp: String = "",
 ) {
     Column(Modifier.fillMaxWidth()) {
-        if (cards.isEmpty()) {
-            // 空态：架子上的几个空位、一句提示、支持的格式、发起首个构建的入口。
-            // （与上游的差异：上游空态没有按钮——加游戏只有构建页一条路；卡片墙按 spec 把
-            // 「发起首个构建」的入口补在这里。）
-            // 并进构建页的滚动列后整块居中排（竖屏：插画在上、文案在下）；旧的两栏自适应
-            // 随横屏壳一起退役（竖屏锁后走不到那个分支）。
+        // 构建页只放有构建状态的款（未构建的住游戏库页）；排序定案 1：构建中 → 失败 → 已构建/已交付
+        val buildable = cards.filter { it.state != CardState.NOT_BUILT }
+            .sortedWith(compareBy<LibraryCard> { when (it.state) {
+                CardState.BUILDING -> 0; CardState.FAILED -> 1; else -> 2
+            } }.thenByDescending { it.lastBuildAt })
+        if (buildable.isEmpty()) {
+            // 空态：一句提示 + 去游戏库（显式跳转）
             Column(
                 Modifier.fillMaxWidth().padding(vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -237,33 +234,30 @@ internal fun LibraryContent(
             ) {
                 EmptyShelf()
                 EmptyCopy(Alignment.CenterHorizontally, TextAlign.Center)
-                CapsuleButton(stringResource(R.string.lib_empty_build), actions.onEmptyBuild)
+                CapsuleButton(stringResource(R.string.lib_empty_go_library), actions.onGoLibrary)
             }
             return@Column
         }
-        CardWall(
-            cards = cards,
-            selectedIndex = heroIndex,
-            columns = columns,
-            liveStage = liveStage,
-            liveProgress = liveProgress,
-            iconLoader = iconLoader,
-            chainOf = chainOf,
-            onBody = actions.onBody,
-            onSelect = actions.onSelect,
-            onAction = actions.onAction,
-            onPlay = actions.onPlay,
-            onUpdate = actions.onUpdate,
-            onCancelBuild = actions.onCancelBuild,
-            onDetails = actions.onDetails,
-            onViewLog = actions.onViewLog,
-            currentStamp = currentStamp,
-        )
+        buildable.forEach { card ->
+            GameRow(
+                card = card,
+                liveStage = if (card.state == CardState.BUILDING) liveStage else "",
+                liveProgress = if (card.state == CardState.BUILDING) liveProgress else 0f,
+                iconLoader = iconLoader,
+                iconEpoch = iconEpoch,
+                chain = chainOf(card),
+                stale = card.pipelineStale(currentStamp),
+                onClick = { actions.onBody(card) },
+                onAction = { actions.onAction(card) },
+                onPlay = { actions.onPlay(card) },
+                onCancelBuild = { actions.onCancelBuild(card) },
+            )
+        }
     }
 }
 
 /**
- * 页面上的动作：选一张卡、点卡片（主操作）、取消构建、开详情、看日志、空态发起首个构建。
+ * 页面上的动作：选一张卡、点卡片（主操作）、取消构建、开详情、看日志、库区空态跳游戏库。
  */
 internal data class LibraryActions(
     val onSelect: (Int) -> Unit,
@@ -278,7 +272,8 @@ internal data class LibraryActions(
     val onCancelBuild: (LibraryCard) -> Unit,
     val onDetails: (LibraryCard) -> Unit,
     val onViewLog: (LibraryCard) -> Unit,
-    val onEmptyBuild: () -> Unit,
+    /** 库区为空的引导：显式跳游戏库页（页面结构定案——添加 / 扫描入口全在那边） */
+    val onGoLibrary: () -> Unit,
 )
 
 /** 预览：有游戏的卡片墙（六态各一张，选中第二个：构建中的那个） */
@@ -288,8 +283,6 @@ private fun LibraryContentPreview() {
     PreviewSurface {
         LibraryContent(
             cards = previewCards,
-            heroIndex = 1,
-            columns = 2,
             liveStage = "安卓出包",
             liveProgress = 0.42f,
             iconLoader = { _, _ -> null },
@@ -307,8 +300,6 @@ private fun LibraryEmptyPreview() {
     PreviewSurface {
         LibraryContent(
             cards = emptyList(),
-            heroIndex = 0,
-            columns = 2,
             liveStage = "",
             liveProgress = 0f,
             iconLoader = { _, _ -> null },

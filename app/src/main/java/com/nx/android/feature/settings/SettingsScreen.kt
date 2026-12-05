@@ -52,11 +52,15 @@ import com.nx.android.domain.UpdateVersion
 import com.nx.android.feature.updates.UpdateCheckRow
 
 /**
- * 关于页（portrait-three-page-shell 迭代轮）：名片式单页。
+ * 关于页（portrait-three-page-shell 迭代轮 + 真机反馈迭代）：单页信息组。
  *
- * 顶部 logo（drawable-nodpi 的 mark）→ 应用名 → 作者（zFitness，点跳 GitHub）→ 仓库
- *（zFitness/S2Arm-Builder）→ 上游（jhaizhou-ops/S2Arm）→ 检查更新 → 语言切换 → GPU 驱动
- * 行（全局设备级设置归这里，状态机在驱动选择页不动）→ 文件提供器与重跑引导（安静行）。
+ * 作者（zFitness，点跳 GitHub）→ 仓库（zFitness/S2Arm-Builder）→ 上游（jhaizhou-ops/S2Arm）
+ * → 版本行（不可点）→ 检查更新 → 语言切换 → GPU 驱动行（全局设备级设置归这里，状态机在
+ * 驱动选择页不动）→ 文件提供器与重跑引导（安静行）。背景与整页同色（NxPalette.Background，
+ * 不再用面板色亮一块）。
+ *
+ * 真机反馈迭代：logo 与应用名标题删了（用户拍板）；版本从标题下挪进第一个信息组（上游行
+ * 下面，分隔线 + InfoRow，不可点——链接职责在上面两行）。
  *
  * 旧设置的分区 tab / 选项组 / 存储统计 / 环境手动重建 / 构建后自动安装开关 / keys 行 /
  * 通用 App 行全部删（拍板记录·迭代轮）：keys 走环境胶囊清单与构建缺失引导（目标卡就地
@@ -70,31 +74,16 @@ fun SettingsScreen(ob: OnboardingState, update: UpdateViewModel,
     val locale = LocalAppLocale.current
     val context = LocalContext.current
 
-    Box(Modifier.fillMaxSize().background(NxPalette.Surface)) {
+    Box(Modifier.fillMaxSize().background(NxPalette.Background)) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // 名片头：logo + 应用名 + 版本（版本行点一下去仓库）
-            Image(
-                painterResource(R.drawable.ic_launcher_mark), null,
-                Modifier.size(72.dp).padding(6.dp),
-            )
-            Text(
-                stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                stringResource(R.string.set_version) + " " + actions.version(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(2.dp))
-
-            // 名片主体：作者 / 仓库 / 上游，三条都是链接（点开浏览器；起不来就安静过去）
+            // 名片主体：作者 / 仓库 / 上游，三条都是链接（点开浏览器；起不来就安静过去）；
+            // 版本行（真机反馈迭代：去 logo 与标题后版本归入信息组，放在上游行下面，不可点——
+            // 链接职责在上面两行，不重复）
             GlassPanel(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     InfoRow(title = stringResource(R.string.about_author_title),
@@ -108,6 +97,8 @@ fun SettingsScreen(ob: OnboardingState, update: UpdateViewModel,
                     InfoRow(title = stringResource(R.string.about_upstream_title),
                         value = stringResource(R.string.about_upstream_value),
                         onClick = { openUrl(context, UpdateVersion.UPSTREAM_URL) })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    InfoRow(title = stringResource(R.string.set_version), value = actions.version())
                 }
             }
 

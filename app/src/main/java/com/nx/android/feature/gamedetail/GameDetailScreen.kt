@@ -109,6 +109,7 @@ import com.nx.android.data.StorageVolumes
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
 import com.nx.android.domain.GameCleanup
+import com.nx.android.domain.BuildGate
 import com.nx.android.domain.GameEntry
 import com.nx.android.domain.GameApkExport
 import com.nx.android.domain.GameStatus
@@ -256,7 +257,7 @@ fun GameDetailRoute(lib: LibraryState, port: PortState,
                     e: GameEntry, actions: AppActions, onGoBuilds: () -> Unit,
                     onRequest: (PickerRequest) -> Unit, onClose: () -> Unit, navActive: Boolean = false,
                     onOpenAgent: () -> Unit = {}, agentVisible: Boolean = true,
-                    onOpenDrivers: () -> Unit = {}) {
+                    onOpenDrivers: () -> Unit = {}, envReady: Boolean = false, keys: String = "") {
     val viewModel: GameDetailViewModel = hiltViewModel(key = "game-detail-${e.key}")
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(e.titleId, e.pack?.pack) { viewModel.open(e.titleId, e.pack?.pack) }
@@ -271,7 +272,7 @@ fun GameDetailRoute(lib: LibraryState, port: PortState,
         viewModel::selectMod, viewModel::importMod, viewModel::deleteMod,
         actions, onGoBuilds, onRequest, onClose,
         navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible,
-        onOpenDrivers = onOpenDrivers)
+        onOpenDrivers = onOpenDrivers, envReady = envReady, keys = keys)
 }
 
 @Composable
@@ -291,7 +292,8 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                         actions: AppActions, onGoBuilds: () -> Unit,
                         onRequest: (PickerRequest) -> Unit, onClose: () -> Unit,
                         navActive: Boolean = false, onOpenAgent: () -> Unit = {},
-                        agentVisible: Boolean = true, onOpenDrivers: () -> Unit = {}) {
+                        agentVisible: Boolean = true, onOpenDrivers: () -> Unit = {},
+                        envReady: Boolean = false, keys: String = "") {
     val locale = LocalAppLocale.current
     val status = lib.statusOf(e)
     // Title ID：游戏的身份（还没构建过的还没有）
@@ -366,11 +368,18 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
     }
 
     /**
-     * 开始构建：源文件在就直接带过去；不在了（玩家把它挪走腾空间去了）就请他重新选一个。
+     * 开始构建（on-device-builder-source-scan 定案 2：一键构建）：源文件在且前提满足就直接
+     * 起构建（非阻塞提醒照旧）；不满足才落回目标卡（原因与就地解法在目标卡上）。源文件不在了
+     * （玩家把它挪走腾空间去了）就请他重新选一个。
      */
     fun build() {
         val src = e.source
-        if (src != null) {
+        if (src != null && BuildGate.canStart(src, envReady, actions.storageOk(), keys.isNotBlank(),
+                port.running)) {
+            actions.onStartPort(src)
+            onClose()
+            onGoBuilds()
+        } else if (src != null) {
             lib.buildsTarget = src
             onClose()
             onGoBuilds()

@@ -119,5 +119,5 @@ internal fun previewActions() = LibraryActions(
     onCancelBuild = {},
     onDetails = {},
     onViewLog = {},
-    onEmptyBuild = {},
+    onGoLibrary = {},
 )

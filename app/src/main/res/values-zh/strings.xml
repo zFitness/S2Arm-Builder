@@ -65,6 +65,8 @@
     <string name="runner_killed">[RED] 移植被信号 %1$s 杀死（多半是系统把内存收走了：清出内存再发起一次）</string>
     <string name="runner_resume">输入与上次相同：续跑（沿用上次进度）</string>
     <string name="runner_fresh_workspace">输入变了：清空工作区从头构建（已出的产物保留）</string>
+    <string name="runner_staged_files">已按款就位 %1$d 个源文件（只放这一款的本体 / 更新 / DLC）</string>
+    <string name="runner_staged_fallback">按款清点没跑成：回退整个源目录（管线自己认游戏）</string>
     <string name="onb_step_of">第 %1$s 步，共 %2$s 步</string>
     <string name="onb_later">稍后再说</string>
     <string name="onb_welcome">欢迎来到 %1$s</string>
@@ -325,17 +327,14 @@
     <string name="builds_choose_game_file">选择游戏文件</string>
     <string name="scan_found_games">这个文件夹里发现了 %1$d 款游戏</string>
     <string name="scan_progress">识别中 %1$d/%2$d…</string>
-    <string name="scan_add_selected">添加所选（%1$d）</string>
-    <string name="scan_with_update">（含更新 %1$s）</string>
-    <string name="scan_row_files">%1$d 个文件</string>
-    <string name="scan_row_dlc">、%1$d 个 DLC</string>
-    <string name="scan_unsupported">不支持（非 AArch64）</string>
+    <string name="scan_progress_current">正在识别 %1$s（%2$s 秒）</string>
     <string name="scan_cancelled">已取消</string>
-    <string name="scan_added">已添加 %1$d 款</string>
     <string name="scan_err_no_candidates">这个文件夹里没有找到游戏文件（.nsp / .xci / .nsz / .xcz）。</string>
     <string name="scan_err_all_failed">识别全部失败：检查 prod.keys 是否有效（构建页可重新选择）。</string>
     <string name="scan_err_env">环境还没准备好：先完成环境准备，再扫描游戏文件夹。</string>
     <string name="scan_err_keys">还没有 prod.keys：识别要读游戏内容，先在构建页选一次 keys。</string>
+    <string name="scan_added_counts">新登记 %1$d 款、刷新 %2$d 款。发现的每款都按源目录登记，构建一款即可游玩。</string>
+    <string name="lib_go_builds">去构建</string>
     <string name="builds_target">目标</string>
     <string name="builds_source">来源：%1$s</string>
     <string name="builds_change">更换</string>
@@ -372,6 +371,7 @@
     <string name="build_history_unavailable">无法保存构建记录，因此没有启动构建。</string>
     <string name="builds_source_missing">请重新选择游戏源文件再构建。</string>
     <string name="builds_history_seconds">%1$s 分 %2$s 秒</string>
+    <string name="builds_game_history">该游戏的历次构建</string>
     <string name="builds_build_again">再次构建</string>
     <string name="builds_needs_storage">移植需要「所有文件访问」权限才能读取游戏文件</string>
     <string name="lib_run_config">运行配置</string>
@@ -383,9 +383,9 @@
     <string name="lib_needs_status_experimental">实验性移植</string>
     <string name="lib_experimental">实验性移植</string>
     <string name="lib_game_still_running">《%1$s》正在运行——它的画面已带回前台，没有启动新游戏</string>
-    <string name="lib_empty_title">还没有构建记录</string>
-    <string name="lib_empty_hint">去构建页选一个游戏文件，它会立刻出现在这里。</string>
-    <string name="lib_empty_build">构建第一个游戏</string>
+    <string name="lib_empty_title">还没有游戏</string>
+    <string name="lib_empty_hint">去游戏库页扫描目录导入，添加的游戏会出现在这里。</string>
+    <string name="lib_empty_go_library">去游戏库扫描导入</string>
     <!-- 卡片墙的五态（library-emulator-ui）与失败态 -->
     <string name="card_state_not_built">未构建</string>
     <string name="card_state_building">构建中</string>
@@ -910,7 +910,19 @@
 
     <!-- portrait-three-page-shell：三页壳与新功能文案 -->
     <string name="app_tab_builds_nav">构建</string>
+    <string name="app_tab_library">游戏库</string>
     <string name="app_tab_about_settings">关于&amp;设置</string>
+
+    <!-- on-device-builder-source-scan：游戏库页（扫描导入 + 已登记游戏） -->
+    <string name="lib_page_title">游戏库</string>
+    <string name="lib_scan_import">添加目录</string>
+    <string name="lib_add_dir">添加目录</string>
+    <string name="lib_scan_hint">选一个装着游戏文件的文件夹（.nsp / .xci / .nsz / .xcz）。发现的每款游戏都按内容配上本体 / 更新 / DLC，立即入库。</string>
+    <string name="lib_games_title">全部游戏</string>
+    <string name="lib_games_hint">构建过的、没构建过的都在这里；「构建」按钮就地发起。</string>
+    <string name="lib_page_empty_hint">这里还没有游戏：选个目录扫扫看。</string>
+    <string name="lib_row_dir">源目录：%1$s</string>
+    <string name="lib_registered_empty">还没有登记的游戏</string>
     <string name="onb_universal">通用 App</string>
     <string name="onb_universal_ready">通用 App 已装好——游戏都装在它里面</string>
     <string name="onb_universal_missing">还没有装通用 App：装一次即可，之后每款游戏免安装（交付即导入）</string>

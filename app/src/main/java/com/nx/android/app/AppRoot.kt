@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -104,6 +105,7 @@ import com.nx.android.domain.UpdatePhase
 import com.nx.android.feature.filepicker.PickerRequest
 import com.nx.android.feature.gamedetail.GameDetailRoute
 import com.nx.android.feature.library.HeroBackground
+import com.nx.android.feature.library.LibraryRoute
 import com.nx.android.feature.library.LibraryViewModel
 import com.nx.android.feature.logs.LogOverlay
 import com.nx.android.feature.onboarding.OnboardingScreen
@@ -121,11 +123,13 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * The main screen's pages（portrait-three-page-shell D2）：两页签落底部导航——构建页（默认落地）
- * 与关于&设置页。启动引导页不是页签：首启覆盖一次，重跑唯一入口在关于&设置（拍板 Q5）。
+ * The main screen's pages：三页签落底部导航——构建页（默认落地）、游戏库页（扫描导入 + 已登记
+ * 游戏，on-device-builder-source-scan 页面结构定案）与关于&设置页。启动引导页不是页签：
+ * 首启覆盖一次，重跑唯一入口在关于&设置（拍板 Q5）。
  */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
     BUILDS(R.string.app_tab_builds, Icons.Filled.Inventory2),
+    LIBRARY(R.string.app_tab_library, Icons.Filled.Gamepad),
     SETTINGS(R.string.app_tab_about_settings, Icons.Filled.Settings),
 }
 
@@ -436,6 +440,20 @@ fun MainScreen(
                         // 构建卡的驱动只读指示跳驱动选择页（gpu-driver-select 3.5）
                         onOpenDrivers = { driverPage = true },
                         driverLabel = driverLabel,
+                        // 构建页库区为空的引导：显式跳游戏库页扫描导入（页面结构定案）
+                        onGoLibrary = { tab = Tab.LIBRARY.ordinal },
+                    )
+
+                    Tab.LIBRARY -> LibraryRoute(
+                        libraryViewModel,
+                        library,
+                        port,
+                        actions,
+                        onRequest,
+                        // 库页登记结果页的「去构建」：显式跳转，不自动跳
+                        onGoBuilds = { tab = Tab.BUILDS.ordinal },
+                        envReady = environmentSetup.ready,
+                        keys = prefs.keys,
                     )
 
                     Tab.SETTINGS -> SettingsScreen(
@@ -470,6 +488,8 @@ fun MainScreen(
                     onOpenAgent = { },
                     agentVisible = false,
                     onClose = { lib.selected = null },
+                    // 详情面板的构建入口走一键（定案 2：前提满足直接起构建）
+                    envReady = environmentSetup.ready, keys = prefs.keys,
                     // 详情面板的驱动只读指示跳驱动选择页（gpu-driver-select 3.6）
                     onOpenDrivers = {
                         lib.selected = null
@@ -506,6 +526,7 @@ fun MainScreen(
             )
             val state = when (Tab.entries[tab]) {
                 Tab.BUILDS -> PageState("builds", buildTitleId, buildName, facts)
+                Tab.LIBRARY -> PageState("library")
                 Tab.SETTINGS -> PageState("settings")
             }
             pageState.setMain(state)

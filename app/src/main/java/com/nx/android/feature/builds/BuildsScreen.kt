@@ -89,14 +89,15 @@ fun BuildsRoute(viewModel: BuildsViewModel, libraryViewModel: LibraryViewModel, 
                 keys: String, envReady: Boolean,
                 actions: AppActions, onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                 onOpenDrivers: () -> Unit = {},
-                driverLabel: String? = null) {
+                driverLabel: String? = null,
+                onGoLibrary: () -> Unit = {}) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
     LaunchedEffect(uiState.running) { if (uiState.running) viewModel.buildStarted() }
     val libUi by libraryViewModel.uiState.collectAsStateWithLifecycle()
     BuildsScreen(viewModel.library, viewModel, libraryViewModel, libUi, port, uiState, keys, envReady, actions,
         onRequest, onLog,
-        onOpenDrivers = onOpenDrivers, driverLabel = driverLabel)
+        onOpenDrivers = onOpenDrivers, driverLabel = driverLabel, onGoLibrary = onGoLibrary)
 }
 
 @Composable
@@ -105,7 +106,8 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
                          keys: String, envReady: Boolean, actions: AppActions,
                          onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                          onOpenDrivers: () -> Unit = {},
-                         driverLabel: String? = null) {
+                         driverLabel: String? = null,
+                         onGoLibrary: () -> Unit = {}) {
     val running = uiState.running
     val target = uiState.target?.let(::File) ?: uiState.gameFile.takeIf { running }?.let { File(it) }
     val selected = uiState.history.firstOrNull { it.id == viewModel.selectedBuildId }
@@ -134,62 +136,19 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
             )
             running -> ProgressCard(uiState, actions)
             else -> {
-                // 游戏区在最前（D5 的竖屏自上而下）：卡片墙 / 空态 + 选新游戏源。
-                // 点卡片本体 = 详情 / 进度 / 错误详情 / 构建（迭代轮交互修正）；「玩」是卡上按钮。
+                // 游戏区在最前（D5 的竖屏自上而下）：构建任务列表（定案 1：一行一款、无 History 段——
+                // 历次构建在点行进去的构建详情里）。构建页只构建——添加 / 扫描入口在游戏库页。
                 GameAreaSection(
                     lib, port, actions, onRequest,
                     onGoBuild = { viewModel.setTarget(lib.buildsTarget) },
                     onOpenRecord = { id -> viewModel.openBuild(id) },
                     currentStamp = actions.payloadStamp(),
                     uiState = libUi, viewModel = libraryViewModel,
+                    onGoLibrary = onGoLibrary,
                 )
-                StartSection(uiState, viewModel, keys, actions, onRequest)
-                if (uiState.history.isNotEmpty()) History(uiState, viewModel)
             }
         }
         Spacer(Modifier.height(12.dp))
-    }
-
-    // 源目录扫描的两态对话框（识别进度 / 多款多选建卡，on-device-builder-source-scan）
-    SourceScanDialogs(viewModel.scan, actions.onToast)
-}
-
-/**
- * 开始区（游戏区之后）：选新游戏源 + keys 的弱提示。
- * 提示不拦着选文件（玩家操作原则）：缺什么，行上说一句，动作就近给一个。
- *
- * 主入口 = 选文件夹（on-device-builder-source-scan）：选定即扫描，多款多选建卡；
- * 次入口 = 选文件：取父目录为扫描范围，预勾刚选文件所在款。Switch 2 源（NUP / 导出目录 /
- * 恰一个 .nup 的目录）不进扫描——上游对它们另有通道，直接当目标构建（现状）。
- */
-@Composable
-private fun StartSection(uiState: BuildsUiState, viewModel: BuildsViewModel, keys: String, actions: AppActions,
-                         onRequest: (PickerRequest) -> Unit) {
-    val locale = LocalAppLocale.current
-    Section(stringResource(R.string.builds_start_title)) {
-        Text(stringResource(R.string.builds_start_hint), style = MaterialTheme.typography.bodyMedium)
-        // prod.keys：无 [标题ID] 标签的文件靠它识别，解包也靠它（弱提示，不拦着选文件；
-        // 就地的选择器在目标卡上——设置页已收敛，keys 不另设界面）
-        if (keys.isBlank()) {
-            Text(stringResource(R.string.builds_keys_missing), style = MaterialTheme.typography.bodySmall,
-                color = NxPalette.Building)
-        }
-        // The main action: picking the folder (or a file) is what this page is for
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CapsuleButton(stringResource(R.string.builds_choose_game_folder), onClick = {
-                onRequest(PickerRequest(PickerMode.DIR, emptySet(), File("/storage"),
-                    locale.str(R.string.builds_choose_game_folder), onPicked = { d ->
-                        if (isDirectSourceDir(d)) viewModel.setTarget(d) else viewModel.scan.start(d)
-                    }))
-            }, modifier = Modifier.weight(1f))
-            CapsuleButton(stringResource(R.string.builds_choose_game_file), onClick = {
-                onRequest(PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
-                    locale.str(R.string.builds_choose_game_file), onPicked = { f ->
-                        if (isSwitch2Source(f)) viewModel.setTarget(f)
-                        else viewModel.scan.start(f.parentFile ?: f, preselectFile = f)
-                    }))
-            }, modifier = Modifier.weight(1f))
-        }
     }
 }
 
@@ -260,6 +219,42 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
                 viewModel.setTarget(File(record.game))
             }, modifier = Modifier.weight(1f))
             QuietButton(stringResource(R.string.common_back), onBack, modifier = Modifier.weight(1f))
+        }
+        // 该游戏的历次构建（定案 1：主页 History 段删了，历次记录挪进详情——点一条切到那一局）
+        val tid = remember(record.game) {
+            lib.entryOf(File(record.game))?.titleId ?: GameIdentity.titleIdIn(File(record.game).name)
+        }
+        val sameGame = viewModel.port.history.filter { r ->
+            lib.entryOf(File(r.game))?.titleId.equals(tid, ignoreCase = true) ||
+                GameIdentity.titleIdIn(File(r.game).name).equals(tid, ignoreCase = true)
+        }.sortedByDescending { it.startedAt }
+        if (sameGame.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.builds_game_history),
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            for (r in sameGame) {
+                Column(Modifier.fillMaxWidth().clickable { viewModel.openBuild(r.id) }.padding(vertical = 8.dp)) {
+                    Text(File(r.game).name, style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1, fontWeight = FontWeight.Bold)
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            stringResource(R.string.builds_history_seconds, r.seconds / 60, r.seconds % 60),
+                            style = MaterialTheme.typography.bodySmall, fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text("·", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        StatusDot(phaseColor(r.phase), 6.dp)
+                        Text(
+                            phaseLabel(r.phase),
+                            style = MaterialTheme.typography.bodySmall, fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium, color = phaseColor(r.phase),
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            }
         }
     }
     if (confirmCancel) CancelConfirmDialog(onCancel = actions.onCancelPort, onDismiss = { confirmCancel = false })

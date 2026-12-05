@@ -92,6 +92,8 @@ class PortService : Service() {
     lateinit var completionCoordinator: PortCompletionCoordinator
     @Inject
     lateinit var paths: AppPaths
+    @Inject
+    lateinit var inspector: com.nx.android.data.SourceInspector
 
     /** Nothing binds to it: the service is started with Intents only. 没有谁绑定它：服务只用 Intent 启动 */
     override fun onBind(intent: Intent?): IBinder? = null
@@ -148,7 +150,8 @@ class PortService : Service() {
         startForeground(1, notification())
         val handler = Handler(mainLooper)
         lateinit var taskRunner: PortRunner
-        taskRunner = PortRunner(environmentSetup, guestLauncher, locale::str, File(paths.files, "nx2a/port_exit.txt"), paths) { line ->
+        taskRunner = PortRunner(environmentSetup, guestLauncher, locale::str, File(paths.files, "nx2a/port_exit.txt"), paths,
+            inspector) { line ->
             handler.post {
                 if (runner === taskRunner && port.running && port.buildId == taskId) {
                     port.onLine(line)

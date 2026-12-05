@@ -173,6 +173,22 @@ class LibraryLogicTest {
         assertTrue(LibraryLogic.merge(mapOf(), mapOf(), mapOf()).isEmpty())
     }
 
+    /** 只有源记忆（on-device-builder-source-scan 勾选建卡）：出未构建灰卡，卡名用识别出的款名 */
+    @Test
+    fun `a registered source alone is a not-built card named by the scan`() {
+        val ref = SourceRef(path = "/ns/JRC/base.nsp", dir = "/ns/JRC",
+            name = "Jump Rope Challenge", ver = "1.2.0")
+        val cards = LibraryLogic.merge(mapOf(), mapOf(), mapOf("0100B9C012706000" to ref))
+        assertEquals(1, cards.size)
+        assertEquals("0100B9C012706000", cards[0].titleId)
+        assertEquals("/ns/JRC/base.nsp", cards[0].sourcePath)
+        assertEquals("Jump Rope Challenge", cards[0].label)
+        assertEquals("/ns/JRC", cards[0].sourceDir)
+        assertNull(cards[0].pack)
+        assertEquals(GameStatus.NOT_PORTED,
+            LibraryLogic.statusOf(cards[0], portRunning = false, portGameFile = "", workStartedAt = 0L))
+    }
+
     /** 已交付的两件套（swap-delivery-to-two-piece）：没有包也有卡，状态是「已交付」 */
     @Test
     fun `a placed game has a card and the placed status`() {

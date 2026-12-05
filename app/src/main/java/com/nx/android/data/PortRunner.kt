@@ -34,6 +34,7 @@ class PortRunner(
     private val str: (Int, Array<out Any?>) -> String,
     private val statusFile: File? = null,
     private val paths: AppPaths? = null,
+    private val inspector: com.nx.android.data.SourceInspector? = null,
     private val onLine: (String) -> Unit,
 ) {
 
@@ -52,11 +53,24 @@ class PortRunner(
             onEnd()
         }.apply { start() }
         val source = File(gameFile)
-        // 源目录卡（on-device-builder-source-scan）：SRC 直传玩家选的目录；空 = 单文件源照旧
-        // staging（软链进 build/src，NUP / 未迁移的旧源走这条）
+        // 构建源（on-device-builder-source-scan）：src = 卡登记的源目录（空 = 单文件源照旧 staging）。
+        // 指定了款（tid）时构建期**按款 staging**：只把该款的本体 / 更新 / DLC 软链进 build/src，
+        // SRC 指向这个小目录——上游 oneclick 会对 SRC 里每个候选跑 find + inspect，目录直传会让
+        // 每次构建付出整个库的识别成本（库越大建得越慢）；按款 staging 让构建耗时与库大小解耦
+        // （清点吃识别缓存，未变文件不起进程）。tid 照旧传 --title-id 作双保险。
         val staged = src.isEmpty() && !source.isDirectory
-        val sourcePath = src.ifEmpty { oneclickSource(gameFile, source.isDirectory, p.buildSrc.absolutePath) }
+        val insp = inspector
+        val stagingDir = src.isNotEmpty() && tid.isNotEmpty() && insp != null
         val events = File(p.build, "oneclick.events.jsonl")
+        // 先按款清点（构建线程上跑，吃缓存；认不出该款回退目录直传，让上游如实说话）
+        val stagedFiles = if (stagingDir && !cancelled)
+            insp.gameFiles(File(src), tid, File(keys)) { onLine(it) } else emptyList()
+        val sourcePath = resolveSourcePath(src, tid, stagedFiles.size, p.buildSrc.absolutePath,
+            gameFile, source.isDirectory)
+        when {
+            stagedFiles.isNotEmpty() -> onLine(s(R.string.runner_staged_files, stagedFiles.size))
+            src.isNotEmpty() && tid.isNotEmpty() -> onLine(s(R.string.runner_staged_fallback))
+        }
         val args = oneclickArgs(
             bash = p.bash.absolutePath,
             oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
@@ -91,7 +105,8 @@ class PortRunner(
             onLine(line)
         }
         return start(args, { code -> afterOneClick(p, code, oneClickProgram, oneClickPack, gameFile, sink, onEnd) },
-            events = events, prepare = { prepareInput(p, source, staged, key, events) }, onLine = sink)
+            events = events,
+            prepare = { prepareInput(p, source, staged, stagedFiles, key, events) }, onLine = sink)
     }
 
     /**
@@ -221,6 +236,18 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             if (isDirectory) gameFile else buildSrc
 
         /**
+         * 构建源落点（纯函数，on-device-builder-source-scan 按款 staging）：按款清点成了 → SRC =
+         * staging 小目录（构建耗时与库大小解耦）；清点没成（目录挪走 / 该款不在）→ 回退源目录 +
+         * tid，上游报红说真话；无目录 = Switch 2 导出目录直传 / 旧单文件 staging（NUP）。
+         */
+        fun resolveSourcePath(dir: String, tid: String, stagedCount: Int, buildSrc: String,
+                              gameFile: String, isDirectory: Boolean): String = when {
+            stagedCount > 0 -> buildSrc
+            dir.isNotEmpty() -> dir
+            else -> oneclickSource(gameFile, isDirectory, buildSrc)
+        }
+
+        /**
          * 构建源解析（on-device-builder-source-scan）：目标 + 卡的源目录记忆 →
          * (SRC 传 oneclick 的第一参，空 = 单文件 staging；--title-id，空 = 不指定款)。
          *
@@ -258,14 +285,17 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
     }
 
     /**
-     * The workspace ready for the one-click packaging: the game file linked into the staging folder (the
-     * guest reads the card through the link, nothing is copied) when the input is a single file ([stage];
-     * a directory source goes as it is), and — when the input key is not the last build's — the workspace
-     * wiped so the new input starts from scratch. Delivered two-piece sets (delivery/) are never wiped:
-     * they are the artifacts a failed delivery retries from. The key is written last: a build cut short
-     * before the packaging started is wiped again, not resumed on a half-staged input.
+     * The workspace ready for the one-click packaging: the source files linked into the staging folder
+     * (the guest reads the card through the links, nothing is copied) — a single file for the legacy
+     * single-file source ([stage]), or the per-game file list for the per-game staging ([stagedFiles];
+     * on-device-builder-source-scan: SRC is the small staging dir, so the build never re-inspects the
+     * whole library) — and — when the input key is not the last build's — the workspace wiped so the
+     * new input starts from scratch. Delivered two-piece sets (delivery/) are never wiped: they are the
+     * artifacts a failed delivery retries from. The key is written last: a build cut short before the
+     * packaging started is wiped again, not resumed on a half-staged input.
      */
-    private fun prepareInput(p: AppPaths, source: File, stage: Boolean, key: String, events: File) {
+    private fun prepareInput(p: AppPaths, source: File, stage: Boolean, stagedFiles: List<File>,
+                             key: String, events: File) {
         val keyFile = File(p.build, "input.key")
         val same = keyFile.isFile && keyFile.readText().trim() == key
         if (same) {
@@ -276,16 +306,29 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             p.buildSrc.listFiles()?.forEach { deleteTree(it) }
         }
         p.buildSrc.mkdirs(); p.buildOut.mkdirs()
-        if (stage) {
-            val link = File(p.buildSrc, source.name)
-            val target = source.toPath()
-            if (runCatching { Files.readSymbolicLink(link.toPath()) }.getOrNull() != target) {
-                link.delete()   // File.delete removes the link itself, never the target
-                Files.createSymbolicLink(link.toPath(), target)
-            }
+        when {
+            stagedFiles.isNotEmpty() -> for (f in stagedFiles) link(p, f)
+            stage -> link(p, source)
+            else -> Unit   // 目录源直传，不进 staging
         }
         events.delete()   // the packaging truncates it at start; a stale one must never pose as this run's
         keyFile.writeText(key)
+    }
+
+    /** Links one source file into the staging folder under its own name (collisions get a numeric prefix). */
+    private fun link(p: AppPaths, f: File) {
+        var name = f.name
+        var link = File(p.buildSrc, name)
+        var i = 2
+        while (link.exists() && runCatching { Files.readSymbolicLink(link.toPath()) }.getOrNull() != f.toPath()) {
+            name = "$i-${f.name}"
+            link = File(p.buildSrc, name)
+            i++
+        }
+        if (runCatching { Files.readSymbolicLink(link.toPath()) }.getOrNull() != f.toPath()) {
+            link.delete()   // File.delete removes the link itself, never the target
+            Files.createSymbolicLink(link.toPath(), f.toPath())
+        }
     }
 
     /** Deletes a workspace entry without ever following a symlink (a source link points at the player's card). */
