@@ -1,0 +1,373 @@
+# 云端出 builder APK（ci-pipeline）：五阶段流水线 provision → engine → payload → app → publish。
+#
+#   触发：只留 workflow_dispatch（手动）。不打 tag、不发 release——正式发版由用户另行拍板。
+#   载荷钉版：S2ARM_REF 默认读 packaging/build_payload.sh 的 S2ARM_REF（workflow_dispatch 输入可覆盖）。
+#   输入获取（design「输入获取」节，零人工上传）：
+#     rootfs   = NixPort/nixport-rootfs 公开 release tag payload-latest（实际 tag + sha256 记进 ci-meta.json）
+#     dotnet   = 微软固定 URL（10.0.403 linux-arm64，版本钉死）
+#     字体     = S2Arm pack/fonts/make_open_fonts.py 现做（SIL OFL，pip 钉 fonttools/skia-pathops）
+#     tzdata   = S2Arm services/systemdata/make_tzdata.sh 现做（IANA 钉版源，输出哈希有闸）
+#     payload-bin = 本仓 release 附件 cache-v1（s2a-rewrite / nx_unpack / zstd / xxd / xz / shasum / perl5）
+#     sysroot  = NixPort/nixport-rootfs release 附件 sysroot-arm64.tar.gz（prebuilt_vklib 交叉编译 libdsx 用）
+#   publish：只 upload-artifact（APK + payload-stamp + manifest.json + ci-meta.json）。
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      s2arm_ref:
+        description: 'S2Arm 上游 ref（留空 = 读 packaging/build_payload.sh 的 S2ARM_REF 钉版）'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: 10.0.403
+  DOTNET_SDK_URL: https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.403/dotnet-sdk-10.0.403-linux-arm64.tar.gz
+  S2ARM_UPSTREAM: jhaizhou-ops/S2Arm
+  ROOTFS_REPO: NixPort/nixport-rootfs
+  ROOTFS_TAG: payload-latest
+  CACHE_RELEASE: cache-v1
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  # ── 阶段 1：provision——解析钉版、现做字体与时区（两件可随载荷分发的系统数据）──────────
+  provision:
+    runs-on: ubuntu-latest
+    outputs:
+      s2arm_ref: ${{ steps.pin.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 解析 S2ARM_REF（输入优先，默认读仓内钉版）
+        id: pin
+        run: |
+          REF="${{ inputs.s2arm_ref }}"
+          if [ -z "$REF" ]; then
+            REF=$(sed -n 's/^S2ARM_REF=\${S2ARM_REF:-\([0-9a-fA-F]\+\)}.*/\1/p' packaging/build_payload.sh)
+            [ -n "$REF" ] || { echo "S2ARM_REF 从 packaging/build_payload.sh 解析不出" >&2; exit 1; }
+          fi
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "S2ARM_REF=$REF"
+
+      - uses: actions/checkout@v4
+        name: checkout S2Arm @钉版
+        with:
+          repository: ${{ env.S2ARM_UPSTREAM }}
+          ref: ${{ steps.pin.outputs.ref }}
+          path: s2arm
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 现做开源字体（pack/fonts/make_open_fonts.py，pip 钉版）
+        run: |
+          pip install -r s2arm/pack/fonts/requirements.txt
+          python3 s2arm/pack/fonts/make_open_fonts.py "$PWD/s2a-fonts"
+          ls -la s2a-fonts/*.bfttf
+          [ "$(ls s2a-fonts/*.bfttf | wc -l)" = 7 ] || { echo "字体不是 7 件" >&2; exit 1; }
+
+      - name: 现做时区系统数据（make_tzdata，IANA 钉版源 + 输出哈希闸）
+        run: |
+          bash s2arm/services/systemdata/make_tzdata.sh --prepare-sources
+          bash s2arm/services/systemdata/make_tzdata.sh --bundle-to "$PWD/s2a-tzdata"
+          ls s2a-tzdata s2a-tzdata/output | head
+
+      - name: 记录钉版元信息
+        run: |
+          printf '{
+            "s2arm_ref": "%s",
+            "builder_commit": "%s",
+            "dotnet_sdk": "%s",
+            "rootfs_repo": "%s",
+            "rootfs_tag": "%s"
+          }\n' "${{ steps.pin.outputs.ref }}" "$(git rev-parse HEAD)" "$DOTNET_VERSION" \
+             "$ROOTFS_REPO" "$ROOTFS_TAG" > ci-meta.json
+          cat ci-meta.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provision-s2a-fonts
+          path: s2a-fonts
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provision-s2a-tzdata
+          path: s2a-tzdata
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: provision-ci-meta
+          path: ci-meta.json
+          retention-days: 30
+
+  # ── 阶段 2：engine——engine_template.py 出通用 App（docker 后端，上游 Linux 出包口径）────
+  engine:
+    needs: provision
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        name: checkout S2Arm @钉版
+        with:
+          repository: ${{ env.S2ARM_UPSTREAM }}
+          ref: ${{ needs.provision.outputs.s2arm_ref }}
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # AGENTS.md：engine 链的 python 要带 Pillow（本机口径）；宿主只跑编排与校验，构建在容器里
+      - name: pip install pillow
+        run: pip install pillow
+
+      # Linux 出包走 docker 后端（pack/targets/android/package.py build_backend 定死，无手工开关），
+      # 镜像按上游 android/docker/Dockerfile 现建（钉版基础镜像 / apt 快照 / SDK 包 SHA-1）。
+      - name: 构建上游安卓构建镜像（s2arm-android-build:1）
+        run: docker build -t s2arm-android-build:1 android/docker
+
+      - name: engine_template.py 出通用 App（identity 缺失时其内部先跑 android/cs 身份构建）
+        run: |
+          python3 android/tools/engine_template.py --out "$PWD/engine-out"
+          ls -la engine-out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-out
+          path: engine-out
+          retention-days: 30
+
+  # ── 阶段 3：payload——组 payload.pkg（自验闸原样生效）──────────────────────────────────
+  payload:
+    needs: [provision, engine]
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        name: checkout S2Arm @钉版（S2ARM_REPO）
+        with:
+          repository: ${{ env.S2ARM_UPSTREAM }}
+          ref: ${{ needs.provision.outputs.s2arm_ref }}
+          path: s2arm
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: provision-*
+          merge-multiple: false
+
+      - uses: actions/download-artifact@v4
+        name: engine 三件
+        with:
+          name: engine-out
+          path: engine-out
+
+      - name: 下载 rootfs（payload-latest）并核 sha256
+        run: |
+          mkdir -p cache
+          gh release download "$ROOTFS_TAG" -R "$ROOTFS_REPO" \
+            -p 'payload-arm64.tar.gz' -p 'payload-arm64.tar.gz.sha256' -D cache
+          want=$(awk '{print $1}' cache/payload-arm64.tar.gz.sha256)
+          got=$(sha256sum cache/payload-arm64.tar.gz | awk '{print $1}')
+          [ "$want" = "$got" ] || { echo "rootfs sha256 不符: want=$want got=$got" >&2; exit 1; }
+          echo "ROOTFS_SHA256=$got" >> "$GITHUB_ENV"
+          gh release download "$ROOTFS_TAG" -R "$ROOTFS_REPO" -p 'payload.version' -O - || true
+
+      - name: 下载 dotnet SDK 10.0.403 linux-arm64（微软固定 URL）
+        run: |
+          curl -fsSL --retry 3 -o cache/dotnet-sdk-10.0.403-linux-arm64.tar.gz "$DOTNET_SDK_URL"
+          echo "DOTNET_SDK_SHA256=$(sha256sum cache/dotnet-sdk-10.0.403-linux-arm64.tar.gz | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: 下载交叉编译 sysroot（libdsx / libshmredirect 用）并核对布局
+        run: |
+          gh release download "$ROOTFS_TAG" -R "$ROOTFS_REPO" -p 'sysroot-arm64.tar.gz' -D cache
+          mkdir -p /tmp/s2a-sysroot
+          tar xzf cache/sysroot-arm64.tar.gz -C /tmp/s2a-sysroot
+          for d in /tmp/s2a-sysroot/usr/include/c++/14 \
+                   /tmp/s2a-sysroot/usr/lib/gcc/aarch64-linux-gnu/14/crtbeginS.o \
+                   /tmp/s2a-sysroot/usr/lib/aarch64-linux-gnu/libc.so.6; do
+            [ -e "$d" ] || { echo "sysroot 布局不符（缺 $d）；prebuilt_vklib 要 usr/include/c++/14 + GCC-14 安装目录" >&2; exit 1; }
+          done
+
+      - name: 下载 payload-bin（cache-v1 附件）并核 sha256 清单
+        run: |
+          gh release download "$CACHE_RELEASE" -R "${{ github.repository }}" \
+            -p 'payload-bin.tar.gz' -p 'SHA256SUMS.txt' -D payload-bin
+          tar xzf payload-bin/payload-bin.tar.gz -C payload-bin
+          (cd payload-bin/s2a-payload-bin && sha256sum -c ../SHA256SUMS.txt)
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: pin S2A_ANDROID_DOTNET（cs/build.sh 只认钉版 SDK）
+        run: |
+          dn=$(command -v dotnet || echo /usr/share/dotnet/dotnet)
+          echo "S2A_ANDROID_DOTNET=$dn" >> "$GITHUB_ENV"
+          echo "DOTNET_CLI_TELEMETRY_OPTOUT=1" >> "$GITHUB_ENV"
+          echo "DOTNET_NOLOGO=1" >> "$GITHUB_ENV"
+          echo "S2A_ANDROID_DOTNET=$dn"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: pip install pillow（rebrand_universal / 编排链）
+        run: pip install pillow
+
+      - name: 装交叉工具链（libdsx / libshmredirect / romfs_index NativeAOT）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld llvm rsync \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          clang --version | head -1
+
+      - name: 预编载荷内置件（packaging/prebuilt_vklib.sh：dsh_vklib + shmredirect）
+        env:
+          S2ARM_REPO: ${{ github.workspace }}/s2arm
+          S2A_DSX_SYSROOT: /tmp/s2a-sysroot
+          S2A_DSX_CLANG: /usr/bin
+        run: bash packaging/prebuilt_vklib.sh
+
+      - name: 预编 romfs_index（NativeAOT linux-arm64 单文件）
+        run: |
+          dotnet publish s2arm/services/romfs_index/romfs_index.csproj \
+            -c Release -r linux-arm64 -nologo -o /tmp/s2a-prebuilt/romfs
+          file /tmp/s2a-prebuilt/romfs/romfs_index
+          file /tmp/s2a-prebuilt/romfs/romfs_index | grep -q "ELF 64-bit LSB.*ARM aarch64" \
+            || { echo "romfs_index 不是 linux aarch64 ELF" >&2; exit 1; }
+
+      - name: 就位 /tmp/s2a-prebuilt/Tzdata（build_payload.sh 的硬编码位）
+        run: |
+          mkdir -p /tmp/s2a-prebuilt
+          cp -R provision-s2a-tzdata/s2a-tzdata /tmp/s2a-prebuilt/Tzdata
+          ls /tmp/s2a-prebuilt/Tzdata
+
+      - name: 解出签名钥（S2A_SIGNING_KEY → ~/.s2arm/android/signing-key.json）
+        env:
+          S2A_SIGNING_KEY: ${{ secrets.S2A_SIGNING_KEY }}
+        run: |
+          [ -n "$S2A_SIGNING_KEY" ] || { echo "缺 S2A_SIGNING_KEY secret" >&2; exit 1; }
+          mkdir -p ~/.s2arm/android
+          printf '%s' "$S2A_SIGNING_KEY" | base64 -d > ~/.s2arm/android/signing-key.json
+          python3 -c 'import json; json.load(open("'"$HOME"'/.s2arm/android/signing-key.json"))' \
+            || { echo "signing-key.json 不是合法 JSON（secret 编码不对？）" >&2; exit 1; }
+
+      - name: 组载荷（build_payload.sh，自验闸原样生效）
+        env:
+          NX2A_CACHE: ${{ github.workspace }}/cache
+          S2ARM_REPO: ${{ github.workspace }}/s2arm
+          S2A_ENGINE: ${{ github.workspace }}/engine-out
+          S2A_FONTS: ${{ github.workspace }}/provision-s2a-fonts/s2a-fonts
+          PAYLOAD_BIN: ${{ github.workspace }}/payload-bin/s2a-payload-bin
+          S2A_PREBUILT_VKLIB: /tmp/s2a-vklib-prebuilt/dsh_vklib
+          S2A_PREBUILT_SHM: /tmp/s2a-vklib-prebuilt/shmredirect
+        run: |
+          bash packaging/build_payload.sh
+
+      - name: 记录构建元信息（rootfs 实际 sha256 等，防 latest 漂移不可溯）
+        run: |
+          printf '{
+            "s2arm_ref": "%s",
+            "builder_commit": "%s",
+            "dotnet_sdk": "%s",
+            "dotnet_sdk_sha256": "%s",
+            "rootfs_repo": "%s",
+            "rootfs_tag": "%s",
+            "rootfs_sha256": "%s"
+          }\n' "${{ needs.provision.outputs.s2arm_ref }}" "$(git rev-parse HEAD)" "$DOTNET_VERSION" \
+             "$DOTNET_SDK_SHA256" "$ROOTFS_REPO" "$ROOTFS_TAG" "$ROOTFS_SHA256" > build-meta.json
+          cat build-meta.json
+
+      - uses: actions/upload-artifact@v4
+        name: 载荷三件（app assets）
+        with:
+          name: payload-assets
+          path: |
+            app/src/main/assets/payload.pkg
+            app/src/main/assets/payload-stamp
+            app/src/main/assets/manifest.json
+          retention-days: 30
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: payload-build-meta
+          path: build-meta.json
+          retention-days: 30
+
+  # ── 阶段 4：app——gradlew assembleDebug（载荷作为 assets）──────────────────────────────
+  app:
+    needs: [provision, payload]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        name: 载荷三件落回 assets
+        with:
+          name: payload-assets
+          path: app/src/main/assets
+
+      - name: 核对 assets 三件齐
+        run: |
+          for f in payload.pkg payload-stamp manifest.json; do
+            [ -s "app/src/main/assets/$f" ] || { echo "缺 app/src/main/assets/$f" >&2; exit 1; }
+          done
+          ls -la app/src/main/assets
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-outputs
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/src/main/assets/payload-stamp
+            app/src/main/assets/manifest.json
+          retention-days: 30
+
+  # ── 阶段 5：publish——只 upload-artifact，不发 release、不打 tag─────────────────────────
+  publish:
+    needs: [provision, payload, app]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-outputs
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: payload-build-meta
+          path: out
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: provision-ci-meta
+          path: out
+
+      - name: artifact 清单
+        run: ls -la out
+
+      - uses: actions/upload-artifact@v4
+        name: 最终 builder APK（不打 tag、不发 release）
+        with:
+          name: builder-apk
+          path: out
+          retention-days: 30
