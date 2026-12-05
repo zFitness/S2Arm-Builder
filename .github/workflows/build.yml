@@ -184,6 +184,17 @@ jobs:
           pattern: provision-*
           merge-multiple: false
 
+      # upload-artifact 按「最小公共祖先」剥根目录名：provision-s2a-fonts 根下直接是 *.bfttf，
+      # provision-s2a-tzdata 根下直接是 output/ + 钉版 tarball（十轮 CI 实证 zip 布局）——这里归位
+      - name: provision artifacts 归位（fonts 指位 + Tzdata 就位 build_payload 硬编码位）
+        run: |
+          FONTDIR=$(dirname "$(find provision-s2a-fonts -name '*.bfttf' | head -1)")
+          echo "S2A_FONTS=$PWD/$FONTDIR" >> "$GITHUB_ENV"
+          TZDIR=$(dirname "$(find provision-s2a-tzdata -maxdepth 2 -type d -name output | head -1)")
+          mkdir -p /tmp/s2a-prebuilt
+          cp -R "$TZDIR" /tmp/s2a-prebuilt/Tzdata
+          ls /tmp/s2a-prebuilt/Tzdata
+
       - uses: actions/download-artifact@v4
         name: engine 三件
         with:
@@ -301,12 +312,6 @@ jobs:
           file /tmp/s2a-prebuilt/romfs/romfs_index | grep -q "ELF 64-bit LSB.*ARM aarch64" \
             || { echo "romfs_index 不是 linux aarch64 ELF" >&2; exit 1; }
 
-      - name: 就位 /tmp/s2a-prebuilt/Tzdata（build_payload.sh 的硬编码位）
-        run: |
-          mkdir -p /tmp/s2a-prebuilt
-          cp -R provision-s2a-tzdata/s2a-tzdata /tmp/s2a-prebuilt/Tzdata
-          ls /tmp/s2a-prebuilt/Tzdata
-
       - name: 解出签名钥（S2A_SIGNING_KEY → ~/.s2arm/android/signing-key.json）
         env:
           S2A_SIGNING_KEY: ${{ secrets.S2A_SIGNING_KEY }}
@@ -322,11 +327,11 @@ jobs:
           NX2A_CACHE: ${{ github.workspace }}/cache
           S2ARM_REPO: ${{ github.workspace }}/s2arm
           S2A_ENGINE: ${{ github.workspace }}/engine-out
-          S2A_FONTS: ${{ github.workspace }}/provision-s2a-fonts/s2a-fonts
           PAYLOAD_BIN: ${{ github.workspace }}/payload-bin/s2a-payload-bin
           S2A_PREBUILT_VKLIB: /tmp/s2a-vklib-prebuilt/dsh_vklib
           S2A_PREBUILT_SHM: /tmp/s2a-vklib-prebuilt/shmredirect
         run: |
+          # S2A_FONTS 由「provision artifacts 归位」步骤写入 GITHUB_ENV（env: 映射读不到它，shell 继承得到）
           bash packaging/build_payload.sh
 
       - name: 记录构建元信息（rootfs 实际 sha256 等，防 latest 漂移不可溯）
@@ -388,13 +393,19 @@ jobs:
       - name: gradlew assembleDebug
         run: ./gradlew assembleDebug --stacktrace
 
+      # 三个文件来自不同目录（upload-artifact 按 LCA 剥根会带出 app/ 前缀树）——先拍平再传
+      - name: 汇集产物（APK + stamp + manifest）
+        run: |
+          mkdir -p apk-out
+          cp app/build/outputs/apk/debug/app-debug.apk \
+             app/src/main/assets/payload-stamp \
+             app/src/main/assets/manifest.json apk-out/
+          ls -la apk-out
+
       - uses: actions/upload-artifact@v4
         with:
           name: app-outputs
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/src/main/assets/payload-stamp
-            app/src/main/assets/manifest.json
+          path: apk-out
           retention-days: 30
 
   # ── 阶段 5：publish——只 upload-artifact，不发 release、不打 tag─────────────────────────
