@@ -48,7 +48,7 @@ import com.nx.android.feature.filepicker.PickerRequest
  */
 @Composable
 fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequest: (PickerRequest) -> Unit,
-                     onStartFirstBuild: () -> Unit = {}) {
+                     onFinish: () -> Unit = {}) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
 
@@ -75,7 +75,7 @@ fun OnboardingScreen(viewModel: OnboardingViewModel, actions: AppActions, onRequ
             // 通用 App 步（S2）：装一次，静默通道 → 系统安装器回退都在链里
             onInstallUniversal = { actions.onInstallUniversal() },
             // 完成步的「发起首个构建」：收起引导 → 落构建页 → 直接开选源（外层接，见 AppRoot）
-            onStartFirstBuild = onStartFirstBuild,
+            onFinish = onFinish,
         ),
     )
 }
@@ -92,8 +92,8 @@ internal data class OnboardingActions(
     val onKeysSkippedChange: (Boolean) -> Unit,
     // 通用 App 步（portrait-three-page-shell Q2/S2）：安装引导（幂等；已装时点了也不重复装）
     val onInstallUniversal: () -> Unit = {},
-    // 完成步的「发起首个构建」：收起引导、落构建页、直接开选源
-    val onStartFirstBuild: () -> Unit = {},
+    // 完成步的「完成」：收起引导、落游戏库页
+    val onFinish: () -> Unit = {},
     // 通用 App 安装链的状态（这一步的行上显示安装中 / 等确认 / 完成 / 失败原因）
     val universalChain: () -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null },
 )
@@ -148,7 +148,7 @@ internal fun OnboardingContent(uiState: OnboardingUiState, actions: OnboardingAc
                     ObStep.ENV -> EnvStep(uiState, actions.onUnpack)
                     ObStep.KEYS -> KeysStep(uiState, actions.onChooseKeysFile, actions.onKeysSkippedChange)
                     ObStep.UNIVERSAL -> UniversalStep(uiState.facts.universal, universalChain(), actions.onInstallUniversal)
-                    ObStep.DONE -> DoneStep(actions.onStartFirstBuild)
+                    ObStep.DONE -> DoneStep(actions.onFinish)
                 }
             }
         }

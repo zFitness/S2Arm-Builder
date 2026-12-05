@@ -164,7 +164,12 @@ class MainActivity : ComponentActivity() {
             buildToPlay.guideUniversal()
         }
         GamepadScan.start(this)   // 顶栏的手柄入口要知道有几只手柄接着（手柄导航已随三页壳移除，Q8：底层 dormant）
-        launchTab = intent?.getIntExtra(EXTRA_TAB, 0) ?: 0   // 0 = 构建页（Tab.BUILDS.ordinal，三页壳后默认落地）
+        // 落地页：通知/快捷带的显式 EXTRA_TAB 优先；没带时引导完成后落游戏库页（引导定案 3），
+        // 未完成走引导（引导完成步的「完成」收起引导时也在游戏库页）
+        val explicitTab = intent?.getIntExtra(EXTRA_TAB, -1) ?: -1
+        launchTab = if (explicitTab >= 0) explicitTab
+            else if (prefs.bool(PrefsStore.OB_COMPLETED)) com.nx.android.app.Tab.LIBRARY.ordinal
+            else com.nx.android.app.Tab.BUILDS.ordinal
         launchBuildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty()
         // 已存 keys（含 R0 时代的拷贝）先认下：引导与顶栏读到的就是这一份，不再问
         keysStore.adopt()

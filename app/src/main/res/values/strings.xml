@@ -105,7 +105,8 @@
     <string name="onb_skip_keys">Skip for now (you will be asked again when a port starts)</string>
     <string name="onb_done">Done</string>
     <string name="onb_done_text">The environment is ready and the keys are checked.</string>
-    <string name="onb_done_next">Next, pick a game file on the build page to start a build; a finished build delivers itself, and the game runs inside the universal app.</string>
+    <string name="onb_done_next">On the Library page, tap Add a folder to scan your games, then tap Build on a game to start.</string>
+    <string name="onb_done_finish">Finish</string>
     <string name="onb_skipped_steps">A step you skipped is no trouble: the environment checklist can fill it in any time, and a build will say what is missing</string>
     <string name="env_section">Environment</string>
     <string name="env_ready">The environment is ready</string>
@@ -365,6 +366,7 @@
     <string name="builds_result">Result</string>
     <string name="builds_history">History</string>
     <string name="builds_history_retention">The latest 20 completed builds are kept.</string>
+    <string name="builds_empty_history">No builds yet. Add a folder on the Library page and tap Build.</string>
     <string name="builds_log_legacy">This older build has no separate log.</string>
     <string name="builds_keys_missing">prod.keys is not set: untagged dumps cannot be read and no port can start</string>
     <string name="builds_keys_setup">Set up</string>
@@ -933,8 +935,6 @@
     <string name="onb_universal_unsupported">This device\'s Android version is below the universal app\'s requirement (Android 14)</string>
     <string name="onb_universal_unsupported_hint">Skip this step; a delivery will explain how to install when it happens</string>
     <string name="onb_universal_update_hint">A newer universal app is in the payload; installing over keeps your data</string>
-    <string name="onb_done_source_hint">Put your .nsp / .xci game files anywhere on the phone\'s storage, then pick one on the build page to start a build.</string>
-    <string name="onb_done_first_build">Start the first build</string>
     <string name="onb_enter_builds">Go to the build page</string>
     <string name="universal_disabled">The universal app is installed but disabled: enable it in the system settings to deliver and play</string>
     <string name="universal_missing">Not installed</string>

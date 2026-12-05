@@ -210,23 +210,16 @@ fun AppRoot(
             val ctx = LocalContext.current
             val onboardingViewModel: OnboardingViewModel = hiltViewModel()
             val onboardingUiState by onboardingViewModel.uiState.collectAsStateWithLifecycle()
-            // 引导完成步的「发起首个构建」要把选中的源交给构建页：同一 Activity 作用域下
-            // hiltViewModel 拿到的是 MainScreen 里那同一个实例（buildsTarget 落下去就生效）
-            val buildsViewModel: BuildsViewModel = hiltViewModel()
             val environmentCheckViewModel: EnvironmentCheckViewModel = hiltViewModel()
             val envBuildViewModel: EnvBuildViewModel = hiltViewModel()
             Box(Modifier
                 .fillMaxSize()
                 .background(NxPalette.Background)) {
                 if (onboardingUiState.active) {
+                    // 最后一步只有「完成」（定案 3）：收引导落游戏库页；旧单文件流程的
+                    // 「发起首个构建」整条链路删除
                     OnboardingScreen(onboardingViewModel, actions, { pickerReq = it },
-                        onStartFirstBuild = {
-                            // 收起引导（主壳出现，默认落构建页），随即开选源：一句话教学 + 直达动作
-                            onboardingViewModel.openLibrary()
-                            pickerReq = PickerRequest(PickerMode.GAME_SOURCE, GAME_FILE_EXTENSIONS, File("/storage"),
-                                locale.str(R.string.builds_choose_game_file),
-                                onPicked = { f -> buildsViewModel.setTarget(f) })
-                        })
+                        onFinish = { onboardingViewModel.openLibrary() })
                 } else {
                     MainScreen(
                         prefs,
@@ -430,7 +423,6 @@ fun MainScreen(
                 when (Tab.entries[tab]) {
                     Tab.BUILDS -> BuildsRoute(
                         buildsViewModel,
-                        libraryViewModel,
                         port,
                         prefs.keys,
                         environmentSetup.ready,
@@ -452,8 +444,6 @@ fun MainScreen(
                         onRequest,
                         // 库页登记结果页的「去构建」：显式跳转，不自动跳
                         onGoBuilds = { tab = Tab.BUILDS.ordinal },
-                        envReady = environmentSetup.ready,
-                        keys = prefs.keys,
                     )
 
                     Tab.SETTINGS -> SettingsScreen(
@@ -488,8 +478,6 @@ fun MainScreen(
                     onOpenAgent = { },
                     agentVisible = false,
                     onClose = { lib.selected = null },
-                    // 详情面板的构建入口走一键（定案 2：前提满足直接起构建）
-                    envReady = environmentSetup.ready, keys = prefs.keys,
                     // 详情面板的驱动只读指示跳驱动选择页（gpu-driver-select 3.6）
                     onOpenDrivers = {
                         lib.selected = null

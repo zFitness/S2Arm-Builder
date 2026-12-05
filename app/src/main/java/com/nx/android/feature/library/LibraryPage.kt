@@ -32,7 +32,6 @@ import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.components.QuietButton
 import com.nx.android.core.ui.components.Section
 import com.nx.android.core.ui.theme.NxPalette
-import com.nx.android.domain.BuildGate
 import com.nx.android.domain.CardState
 import com.nx.android.domain.GameEntry
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
@@ -60,7 +59,7 @@ import java.io.File
 @Composable
 fun LibraryRoute(libraryViewModel: LibraryViewModel, lib: LibraryState, port: PortState,
                  actions: AppActions, onRequest: (PickerRequest) -> Unit,
-                 onGoBuilds: () -> Unit, envReady: Boolean = false, keys: String = "") {
+                 onGoBuilds: () -> Unit) {
     val locale = LocalAppLocale.current
     val scan = libraryViewModel.scan
     val games = lib.games
@@ -112,16 +111,11 @@ fun LibraryRoute(libraryViewModel: LibraryViewModel, lib: LibraryState, port: Po
                 }
                 RegisteredGameRows(games, lib, actions,
                     onBuild = { e ->
+                        // 两步流程（定案回退：不做一键直跑）：带目标进构建页的状态卡，玩家点
+                        // 「开始移植」才开跑；前提判断在状态卡上（现状口径）
                         val src = e.source
                         if (src == null) actions.onToast(locale.str(R.string.lib_source_missing))
-                        // 一键构建（定案 2）：前提满足直接起构建并切构建页看进度；不满足才落回
-                        // 目标卡（写明原因与就地解法，如选 keys）
-                        else if (BuildGate.canStart(src, envReady, actions.storageOk(),
-                                keys.isNotBlank(), port.running)) {
-                            actions.onStartPort(src); onGoBuilds()
-                        } else {
-                            libraryViewModel.setBuildTarget(src); onGoBuilds()
-                        }
+                        else { libraryViewModel.setBuildTarget(src); onGoBuilds() }
                     },
                     onOpen = { e -> libraryViewModel.selectGame(e) })
             }

@@ -104,7 +104,8 @@
     <string name="onb_skip_keys">暂时跳过（发起移植时会再提醒）</string>
     <string name="onb_done">完成了</string>
     <string name="onb_done_text">环境就绪、钥匙校验过了。</string>
-    <string name="onb_done_next">接下来在构建页选一个游戏文件发起构建；构建完成自动交付，到通用 App 里起局。</string>
+    <string name="onb_done_finish">完成</string>
+    <string name="onb_done_next">到游戏库点「添加目录」扫描游戏，点「构建」开始。</string>
     <string name="onb_skipped_steps">有跳过的步骤也不要紧：环境胶囊清单随时能补，构建时会提醒缺什么</string>
     <string name="env_section">环境</string>
     <string name="env_ready">环境就绪</string>
@@ -363,6 +364,7 @@
     <string name="builds_result">结果</string>
     <string name="builds_history">历史</string>
     <string name="builds_history_retention">保留最近 20 次已完成的构建。</string>
+    <string name="builds_empty_history">还没有构建记录。到游戏库「添加目录」扫描游戏，点「构建」开始。</string>
     <string name="builds_log_legacy">这是旧版记录，没有单独保存日志。</string>
     <string name="builds_keys_missing">未配置 prod.keys：无 [标题ID] 标签的文件读不出，移植也无法开始</string>
     <string name="builds_keys_setup">去配置</string>
@@ -931,8 +933,6 @@
     <string name="onb_universal_unsupported">这台设备的 Android 版本低于通用 App 的要求（Android 14）</string>
     <string name="onb_universal_unsupported_hint">这一步先跳过；构建交付时会再说清怎么装</string>
     <string name="onb_universal_update_hint">通用 App 有新版本，覆盖安装不丢数据</string>
-    <string name="onb_done_source_hint">把 .nsp / .xci 游戏文件放进手机存储任意位置，然后到构建页选它发起构建。</string>
-    <string name="onb_done_first_build">发起首个构建</string>
     <string name="onb_enter_builds">进构建页</string>
     <string name="universal_disabled">通用 App 已装但被停用：到系统设置启用后即可交付游玩</string>
     <string name="universal_missing">未安装</string>

@@ -14,11 +14,15 @@ import javax.inject.Singleton
  * staging（PortRunner）共用这一份实现与缓存——识别结果全 App 一份，谁先扫谁写入。
  */
 @Singleton
-class SourceInspector @Inject constructor(
+class SourceInspector internal constructor(
     private val guestLauncher: com.nx.android.domain.environment.GuestProcessLauncher,
-    private val paths: AppPaths,
+    private val nxUnpack: File,
     private val cache: SourceScanCache,
 ) {
+
+    @Inject
+    constructor(guestLauncher: com.nx.android.domain.environment.GuestProcessLauncher,
+                paths: AppPaths, cache: SourceScanCache) : this(guestLauncher, paths.nxUnpack, cache)
 
     /** 单文件超时兜底（NSZ 整流解压可达几十秒，给它宽限；到点杀掉按「读不出」处理） */
     var timeoutSeconds: Long = 300
@@ -41,7 +45,7 @@ class SourceInspector @Inject constructor(
         var proc: Process? = null
         return try {
             val started = guestLauncher.guestDirect(listOf(
-                paths.nxUnpack.absolutePath, keys.absolutePath, "--inspect", file.absolutePath))
+                nxUnpack.absolutePath, keys.absolutePath, "--inspect", file.absolutePath))
             proc = started; live.add(started)
             watcher = Thread {
                 runCatching { if (!started.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) started.destroyForcibly() }
@@ -94,7 +98,7 @@ class SourceInspector @Inject constructor(
         return try {
             outDir.mkdirs()
             val proc = guestLauncher.guestDirect(listOf(
-                paths.nxUnpack.absolutePath, keys.absolutePath, outDir.absolutePath,
+                nxUnpack.absolutePath, keys.absolutePath, outDir.absolutePath,
                 "--nacp-only", file.absolutePath))
             val out = proc.inputStream.bufferedReader().readText()
             val code = proc.waitFor()

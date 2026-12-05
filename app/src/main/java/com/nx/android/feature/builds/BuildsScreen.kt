@@ -37,15 +37,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nx.android.R
 import com.nx.android.appstate.LibraryState
-import com.nx.android.feature.library.GameAreaSection
-import com.nx.android.feature.library.LibraryUiState
-import com.nx.android.feature.library.LibraryViewModel
 import com.nx.android.appstate.PortState
 import com.nx.android.domain.GameIdentity
 import com.nx.android.domain.GAME_FILE_EXTENSIONS
@@ -59,6 +57,7 @@ import com.nx.android.app.AppActions
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.components.Hint
+import com.nx.android.feature.library.EmptyCopy
 import com.nx.android.feature.filepicker.PickerMode
 import com.nx.android.feature.filepicker.PickerRequest
 import com.nx.android.core.ui.components.QuietButton
@@ -85,7 +84,7 @@ private fun sourceMatchesTarget(target: File, candidate: File): Boolean {
  * 「认游戏」的结果以构建日志 / 事件流为准（oneclick 本来就自己认）。
  */
 @Composable
-fun BuildsRoute(viewModel: BuildsViewModel, libraryViewModel: LibraryViewModel, port: PortState,
+fun BuildsRoute(viewModel: BuildsViewModel, port: PortState,
                 keys: String, envReady: Boolean,
                 actions: AppActions, onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                 onOpenDrivers: () -> Unit = {},
@@ -94,15 +93,14 @@ fun BuildsRoute(viewModel: BuildsViewModel, libraryViewModel: LibraryViewModel, 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
     LaunchedEffect(uiState.running) { if (uiState.running) viewModel.buildStarted() }
-    val libUi by libraryViewModel.uiState.collectAsStateWithLifecycle()
-    BuildsScreen(viewModel.library, viewModel, libraryViewModel, libUi, port, uiState, keys, envReady, actions,
+    BuildsScreen(viewModel.library, viewModel, port, uiState, keys, envReady, actions,
         onRequest, onLog,
         onOpenDrivers = onOpenDrivers, driverLabel = driverLabel, onGoLibrary = onGoLibrary)
 }
 
 @Composable
-private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryViewModel: LibraryViewModel,
-                         libUi: LibraryUiState, port: PortState, uiState: BuildsUiState,
+private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel,
+                         port: PortState, uiState: BuildsUiState,
                          keys: String, envReady: Boolean, actions: AppActions,
                          onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
                          onOpenDrivers: () -> Unit = {},
@@ -129,23 +127,11 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
             target != null && viewModel.preparing && !running ->
                 TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest,
                     driverLabel = driverLabel, onOpenDrivers = onOpenDrivers)
-            current != null -> TaskDetail(
-                lib, current, viewModel, actions, onLog,
-                active = running,
-                onBack = { viewModel.closeBuild() },
-            )
-            running -> ProgressCard(uiState, actions)
             else -> {
-                // 游戏区在最前（D5 的竖屏自上而下）：构建任务列表（定案 1：一行一款、无 History 段——
-                // 历次构建在点行进去的构建详情里）。构建页只构建——添加 / 扫描入口在游戏库页。
-                GameAreaSection(
-                    lib, port, actions, onRequest,
-                    onGoBuild = { viewModel.setTarget(lib.buildsTarget) },
-                    onOpenRecord = { id -> viewModel.openBuild(id) },
-                    currentStamp = actions.payloadStamp(),
-                    uiState = libUi, viewModel = libraryViewModel,
-                    onGoLibrary = onGoLibrary,
-                )
+                // 构建页 = 只有构建历史（定案修正，推翻「游戏行列表」那版）：有构建在跑时顶部
+                // 一张进度卡，下面照常是历史；游戏列表只在游戏库页。
+                if (running) ProgressCard(uiState, actions)
+                History(lib, uiState, viewModel, actions, onGoLibrary = onGoLibrary)
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -656,27 +642,53 @@ private fun statusLabel(s: GameStatus): String = when (s) {
 
 /** Recent attempts: one row opens the result and log belonging to that attempt. */
 @Composable
-private fun History(port: BuildsUiState, viewModel: BuildsViewModel) {
+/**
+ * 构建历史（定案修正：构建页 = 只有构建历史，推翻「游戏行列表」那版）。一条 = 一次构建记录，
+ * 最新在上；行 = 游戏名（优先识别出的款名 / 包清单名，不是原始文件名）+ 结果（颜色词）+ 用时，
+ * 等高口径。点行 → TaskDetail（结果 / 日志 / 安装 / 玩 / 再次构建）。空态一句提示 + 去游戏库。
+ */
+private fun History(lib: LibraryState, port: BuildsUiState, viewModel: BuildsViewModel,
+                    actions: AppActions, onGoLibrary: () -> Unit = {}) {
+    if (port.history.isEmpty() && !port.running) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            EmptyCopy(Alignment.CenterHorizontally, TextAlign.Center)
+            Text(stringResource(R.string.builds_empty_history),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CapsuleButton(stringResource(R.string.lib_empty_go_library), onGoLibrary)
+        }
+        return
+    }
     Section(stringResource(R.string.builds_history)) {
-        for (r in port.history) {
-            Column(Modifier.fillMaxWidth().clickable { viewModel.openBuild(r.id) }.padding(vertical = 8.dp)) {
-                Text(File(r.game).name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, fontWeight = FontWeight.Bold)
-                // 用时与状态：状态带着自己的颜色，一眼扫过去就知道哪次成了
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        // 行模型与排序（最新在上；名字优先识别出的款名）走 BuildHistoryLogic（可测）
+        for (row in com.nx.android.appstate.porting.BuildHistoryLogic.rows(port.history) { r ->
+                lib.entryOf(File(r.game))?.label?.takeIf { it.isNotBlank() } ?: File(r.game).name
+            }) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { viewModel.openBuild(row.id) }
+                    .padding(vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(row.name, style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        stringResource(R.string.builds_history_seconds, r.seconds / 60, r.seconds % 60),
+                        stringResource(R.string.builds_history_seconds, row.seconds / 60, row.seconds % 60),
                         style = MaterialTheme.typography.bodySmall, fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text("·", style = MaterialTheme.typography.bodySmall, fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    StatusDot(phaseColor(r.phase), 6.dp)
-                    Text(
-                        phaseLabel(r.phase),
-                        style = MaterialTheme.typography.bodySmall, fontSize = 11.sp, fontWeight = FontWeight.Medium,
-                        color = phaseColor(r.phase),
-                    )
                 }
+                StatusDot(phaseColor(row.phase), 6.dp)
+                Text(
+                    phaseLabel(row.phase),
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
+                    color = phaseColor(row.phase),
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
         }

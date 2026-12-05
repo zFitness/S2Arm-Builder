@@ -58,39 +58,14 @@ class PortRunner(
         // SRC 指向这个小目录——上游 oneclick 会对 SRC 里每个候选跑 find + inspect，目录直传会让
         // 每次构建付出整个库的识别成本（库越大建得越慢）；按款 staging 让构建耗时与库大小解耦
         // （清点吃识别缓存，未变文件不起进程）。tid 照旧传 --title-id 作双保险。
+        //
+        // ANR 修复（真机三条 data_app_anr 实证）：清点（gameFiles → inspect → readText 阻塞等
+        // 进程输出）**不得在主线程跑**——onStartCommand 在主线程，原来在这里同步清点直接把主线程
+        // 堵死。全部挪进下面的工作线程：主线程只做便宜的字符串/文件 stat 与起线程。
         val staged = src.isEmpty() && !source.isDirectory
         val insp = inspector
         val stagingDir = src.isNotEmpty() && tid.isNotEmpty() && insp != null
         val events = File(p.build, "oneclick.events.jsonl")
-        // 先按款清点（构建线程上跑，吃缓存；认不出该款回退目录直传，让上游如实说话）
-        val stagedFiles = if (stagingDir && !cancelled)
-            insp.gameFiles(File(src), tid, File(keys)) { onLine(it) } else emptyList()
-        val sourcePath = resolveSourcePath(src, tid, stagedFiles.size, p.buildSrc.absolutePath,
-            gameFile, source.isDirectory)
-        when {
-            stagedFiles.isNotEmpty() -> onLine(s(R.string.runner_staged_files, stagedFiles.size))
-            src.isNotEmpty() && tid.isNotEmpty() -> onLine(s(R.string.runner_staged_fallback))
-        }
-        val args = oneclickArgs(
-            bash = p.bash.absolutePath,
-            oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
-            source = sourcePath,
-            keys = keys,
-            fonts = p.fonts.absolutePath,
-            out = p.buildOut.absolutePath,
-            events = events.absolutePath,
-            titleId = tid,
-        )
-        // The resume key is the input's two elements only (prune-porter-residue 3.2): the game source
-        // and the keys. The upstream options (touch / fps60 / the address space / the build core…) had
-        // no counterpart on the one-click command line and were cut with the porter contract
-        // (prune-porter-residue 2.2 / 2.3); the workspace identity is now just what the packaging reads.
-        // 指定款时追加 tid 段：同目录两张卡是两个工作区身份（tid 空 = 键与旧版逐字节一致）
-        val key = inputKey(
-            game = gameFile, gameSize = source.length(), gameMtime = source.lastModified(),
-            keys = keys, keysSize = File(keys).length(), keysMtime = File(keys).lastModified(),
-            tid = tid,
-        )
         // 一键出包自己的 result 事件（program / pack 键）从日志行里接走：它是两件套组装桥的输入
         var oneClickProgram = ""
         var oneClickPack = ""
@@ -104,9 +79,40 @@ class PortRunner(
             }.let {}
             onLine(line)
         }
-        return start(args, { code -> afterOneClick(p, code, oneClickProgram, oneClickPack, gameFile, sink, onEnd) },
-            events = events,
-            prepare = { prepareInput(p, source, staged, stagedFiles, key, events) }, onLine = sink)
+        // 工作线程：按款清点（吃识别缓存，未变文件不起进程）→ 组命令行 → 交 start()（它自己再
+        // 起执行线程跑进程与流）。onEnd 只报一次的语义由 start() 的 finally 保证。
+        return Thread {
+            val stagedFiles = if (stagingDir && !cancelled)
+                insp!!.gameFiles(File(src), tid, File(keys)) { onLine(it) } else emptyList()
+            val sourcePath = resolveSourcePath(src, tid, stagedFiles.size, p.buildSrc.absolutePath,
+                gameFile, source.isDirectory)
+            when {
+                stagedFiles.isNotEmpty() -> onLine(s(R.string.runner_staged_files, stagedFiles.size))
+                src.isNotEmpty() && tid.isNotEmpty() -> onLine(s(R.string.runner_staged_fallback))
+            }
+            val args = oneclickArgs(
+                bash = p.bash.absolutePath,
+                oneclick = File(p.tool, "s2a/pack/oneclick/oneclick.sh").absolutePath,
+                source = sourcePath,
+                keys = keys,
+                fonts = p.fonts.absolutePath,
+                out = p.buildOut.absolutePath,
+                events = events.absolutePath,
+                titleId = tid,
+            )
+            // 指定款时追加 tid 段：同目录两张卡是两个工作区身份（tid 空 = 键与旧版逐字节一致）
+            val key = inputKey(
+                game = gameFile, gameSize = source.length(), gameMtime = source.lastModified(),
+                keys = keys, keysSize = File(keys).length(), keysMtime = File(keys).lastModified(),
+                tid = tid,
+            )
+            start(args, { code -> afterOneClick(p, code, oneClickProgram, oneClickPack, gameFile, sink, onEnd) },
+                events = events,
+                prepare = { prepareInput(p, source, staged, stagedFiles, key, events) }, onLine = sink)
+        }.apply {
+            name = "port-prepare"
+            start()
+        }
     }
 
     /**

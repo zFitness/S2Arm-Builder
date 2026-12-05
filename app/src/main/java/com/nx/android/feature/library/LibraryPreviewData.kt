@@ -108,16 +108,3 @@ internal val previewCards = listOf(
         lastBuildAt = 1735660000000L,
     ),
 )
-
-/** 预览里的动作：点了什么都不做 */
-internal fun previewActions() = LibraryActions(
-    onSelect = {},
-    onBody = {},
-    onAction = {},
-    onPlay = {},
-    onUpdate = {},
-    onCancelBuild = {},
-    onDetails = {},
-    onViewLog = {},
-    onGoLibrary = {},
-)

@@ -247,18 +247,18 @@ private fun KeysStepWrongPreview() {
 }
 
 @Composable
-internal fun DoneStep(onStartFirstBuild: () -> Unit = {}) {
+internal fun DoneStep(onFinish: () -> Unit = {}) {
     Section(stringResource(R.string.onb_done)) {
         Text(
             stringResource(R.string.onb_done_text) + "\n" +
                 stringResource(R.string.onb_done_next),
             style = MaterialTheme.typography.bodyMedium,
         )
-        // 游戏源一句话教学 + 直达动作（玩家操作原则：一句话 + 直达足够，不把教学堆成门槛）
-        Hint(stringResource(R.string.onb_done_source_hint))
         Spacer(Modifier.height(4.dp))
+        // 最后一步只有「完成」（真机反馈迭代：旧单文件流程的「发起首个构建」整条链路删除——
+        // 加游戏走游戏库页「添加目录」扫描）。收引导，落游戏库页。
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CapsuleButton(stringResource(R.string.onb_done_first_build), onStartFirstBuild, modifier = Modifier.weight(1f))
+            CapsuleButton(stringResource(R.string.onb_done_finish), onFinish, modifier = Modifier.weight(1f))
         }
         Hint(stringResource(R.string.onb_skipped_steps))
     }
