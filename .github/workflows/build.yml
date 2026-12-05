@@ -280,6 +280,17 @@ jobs:
           S2A_DSX_CLANG: /usr/bin
         run: bash packaging/prebuilt_vklib.sh
 
+      # 抽取宿主（Oodle 款）：同款 runner 适配（/usr/bin clang + nixport sysroot）；
+      # 产物 /tmp/s2a-vklib-prebuilt/host/{s2arm-host,.src_digest} 正好是 build_payload.sh
+      # S2A_PREBUILT_HOST 的缺省位；脚本自带自验（aarch64 ELF / NEEDED ⊆ libc+libm /
+      # PT_INTERP / 关键符号 / .src_digest 对拍），红在组装不上手机。
+      - name: 预编抽取宿主（packaging/prebuilt_host.sh：s2arm-host）
+        env:
+          S2ARM_REPO: ${{ github.workspace }}/s2arm
+          S2A_DSX_SYSROOT: /tmp/s2a-sysroot
+          S2A_DSX_CLANG: /usr/bin
+        run: bash packaging/prebuilt_host.sh
+
       - name: 预编 romfs_index（NativeAOT linux-arm64 单文件）
         run: |
           "$S2A_ANDROID_DOTNET" publish s2arm/services/romfs_index/romfs_index.csproj \
