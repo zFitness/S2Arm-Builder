@@ -127,9 +127,16 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel,
             target != null && viewModel.preparing && !running ->
                 TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest,
                     driverLabel = driverLabel, onOpenDrivers = onOpenDrivers)
+            current != null ->
+                // 进行中的那局直接给任务详情：阶段 / 进度 / 实时日志（用户拍板：点「开始移植」
+                // 要看见移植——实时日志是移植可见性的核心，不能只给一条进度条）
+                TaskDetail(
+                    lib, current, viewModel, actions, onLog,
+                    active = running,
+                    onBack = { viewModel.closeBuild() },
+                )
             else -> {
-                // 构建页 = 只有构建历史（定案修正，推翻「游戏行列表」那版）：有构建在跑时顶部
-                // 一张进度卡，下面照常是历史；游戏列表只在游戏库页。
+                // 构建页 = 只有构建历史（定案修正，推翻「游戏行列表」那版）：游戏列表只在游戏库页。
                 if (running) ProgressCard(uiState, actions)
                 History(lib, uiState, viewModel, actions, onGoLibrary = onGoLibrary)
             }
