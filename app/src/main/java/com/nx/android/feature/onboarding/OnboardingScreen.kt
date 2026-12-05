@@ -214,7 +214,7 @@ private fun OnboardingKeysPreview() {
     }
 }
 
-/** 预览：最后一步（进入游戏库） */
+/** 预览：最后一步（进构建页） */
 @Preview(name = "Step, done", widthDp = 1280, heightDp = 800, showBackground = true)
 @Composable
 private fun OnboardingDonePreview() {

@@ -85,12 +85,12 @@ internal fun cardStateLabel(s: CardState): String = when (s) {
     CardState.FAILED -> stringResource(R.string.card_state_failed)
 }
 
-/** 卡片主操作的文案（手柄提示条上确认键那一项）：与点卡片的动作一致 */
+/** 点卡片本体的文案（无障碍描述里那一项）：与点卡片本体的动作一致（迭代轮交互修正） */
 @Composable
 internal fun cardActionLabel(card: LibraryCard): String = when (card.state) {
-    CardState.BUILT, CardState.DELIVERED -> stringResource(R.string.lib_play)
+    CardState.BUILT, CardState.DELIVERED -> stringResource(R.string.ui_nav_details)
     CardState.BUILDING -> stringResource(R.string.lib_view_builds)
-    CardState.FAILED -> stringResource(R.string.autoinstall_retry)
+    CardState.FAILED -> stringResource(R.string.ui_nav_details)
     CardState.NOT_BUILT -> stringResource(R.string.common_build)
 }
 
@@ -124,11 +124,15 @@ internal fun CardWall(
     liveProgress: Float,
     iconLoader: (LibraryCard, Int) -> Bitmap?,
     chainOf: (LibraryCard) -> BuildToPlayCoordinator.Ui?,
+    onBody: (LibraryCard) -> Unit,
     onSelect: (Int) -> Unit,
     onAction: (LibraryCard) -> Unit,
+    onPlay: (LibraryCard) -> Unit,
+    onUpdate: (LibraryCard) -> Unit,
     onCancelBuild: (LibraryCard) -> Unit,
     onDetails: (LibraryCard) -> Unit,
     onViewLog: (LibraryCard) -> Unit,
+    currentStamp: String,
     modifier: Modifier = Modifier,
 ) {
     // 按列数分行：一行放得下的卡并排，放不满的用等权占位补齐（下一行从新的一行起）
@@ -145,7 +149,12 @@ internal fun CardWall(
                         liveProgress = if (card.state == CardState.BUILDING) liveProgress else 0f,
                         iconLoader = iconLoader,
                         chain = chainOf(card),
-                        onClick = { onSelect(index); onAction(card) },
+                        stale = card.pipelineStale(currentStamp),
+                        // 点本体 = 详情 / 进度 / 错误详情 / 构建（迭代轮交互修正：与「玩」分离）
+                        onClick = { onSelect(index); onBody(card) },
+                        onAction = { onAction(card) },
+                        onPlay = { onPlay(card) },
+                        onUpdate = { onUpdate(card) },
                         onCancelBuild = { onCancelBuild(card) },
                         onDetails = { onDetails(card) },
                         onViewLog = { onViewLog(card) },
@@ -159,7 +168,14 @@ internal fun CardWall(
     }
 }
 
-/** 一张游戏卡：图标 / 标题 / 状态徽章 / 时间行 + 状态区（构建中 / 失败 / 已就位的链状态） */
+/**
+ * 一张游戏卡：图标 / 标题 / 状态徽章 / 时间行 + 状态区。
+ *
+ * 点击分离（portrait-three-page-shell 迭代轮交互修正）：[onClick] = 点卡片本体
+ * （已构建/已交付 → 详情抽屉；构建中 → 进度与日志；失败 → 错误详情；未构建 → 构建），
+ * 卡上的按钮是明确的动作：[onPlay]「玩」（仅已交付）、[onUpdate]「更新」（已交付且管线
+ * 已更新）、[onAction]（失败的重试）。取消构建是独立按钮（构建中态）。
+ */
 @Composable
 private fun GameCard(
     card: LibraryCard,
@@ -168,7 +184,11 @@ private fun GameCard(
     liveProgress: Float,
     iconLoader: (LibraryCard, Int) -> Bitmap?,
     chain: BuildToPlayCoordinator.Ui?,
+    stale: Boolean,
     onClick: () -> Unit,
+    onAction: () -> Unit,
+    onPlay: () -> Unit,
+    onUpdate: () -> Unit,
     onCancelBuild: () -> Unit,
     onDetails: () -> Unit,
     onViewLog: () -> Unit,
@@ -259,7 +279,7 @@ private fun GameCard(
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onClick) {
+                    TextButton(onClick = onAction) {
                         Text(stringResource(R.string.autoinstall_retry), fontSize = 13.sp)
                     }
                     TextButton(onClick = onViewLog) {
@@ -278,6 +298,29 @@ private fun GameCard(
                     is BuildToPlayCoordinator.Ui.Failed -> ChainLine(
                         stringResource(R.string.autoinstall_failed, chain.reason), NxPalette.Danger)
                     else -> Unit
+                }
+                // 明确的动作按钮（迭代轮交互修正：「玩」从整卡点击里分离出来，仅已交付态；
+                // 管线已更新（记录的 stamp 与当前载荷不同）再给「更新」= 用新管线重新构建一遍，
+                // 构建完成自动交付，通用 App 侧 revision 升级、存档保留）
+                if (card.state == CardState.DELIVERED) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically) {
+                        if (stale) {
+                            Text(stringResource(R.string.builds_pipeline_stale),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NxPalette.Building, fontSize = 11.sp,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f))
+                            TextButton(onClick = onUpdate) {
+                                Text(stringResource(R.string.card_update), fontSize = 13.sp)
+                            }
+                        }
+                        TextButton(onClick = onPlay) {
+                            Text(stringResource(R.string.lib_play), fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
             else -> Unit
@@ -361,11 +404,15 @@ private fun CardWallPreview() {
             liveProgress = 0.42f,
             iconLoader = { _, _ -> null },
             chainOf = { null },
+            onBody = {},
             onSelect = {},
             onAction = {},
+            onPlay = {},
+            onUpdate = {},
             onCancelBuild = {},
             onDetails = {},
             onViewLog = {},
+            currentStamp = "",
         )
     }
 }
@@ -378,14 +425,16 @@ private fun GameCardPreview() {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GameCard(
                 card = previewCards[0], selected = true, liveStage = "", liveProgress = 0f,
-                iconLoader = { _, _ -> null }, chain = null,
-                onClick = {}, onCancelBuild = {}, onDetails = {}, onViewLog = {},
+                iconLoader = { _, _ -> null }, chain = null, stale = false,
+                onClick = {}, onAction = {}, onPlay = {}, onUpdate = {},
+                onCancelBuild = {}, onDetails = {}, onViewLog = {},
                 modifier = Modifier.weight(1f),
             )
             GameCard(
                 card = previewCards[1], selected = false, liveStage = "安卓出包", liveProgress = 0.42f,
-                iconLoader = { _, _ -> null }, chain = null,
-                onClick = {}, onCancelBuild = {}, onDetails = {}, onViewLog = {},
+                iconLoader = { _, _ -> null }, chain = null, stale = true,
+                onClick = {}, onAction = {}, onPlay = {}, onUpdate = {},
+                onCancelBuild = {}, onDetails = {}, onViewLog = {},
                 modifier = Modifier.weight(1f),
             )
         }

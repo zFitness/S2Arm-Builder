@@ -20,7 +20,8 @@ import javax.inject.Singleton
  * 安装（一次）→ 已装则无事可做（导入即装，库页以通用 App 为准）。
  *
  * 链挂在 PlacementState 的 afterPlaced 上：构建完成的自动交付与完成卡上的手动交付同走一条路。
- * 「构建后自动装通用 App」（PrefsStore.AUTO_INSTALL，默认开）关着时链不启动：交付完成即止。
+ * 链恒开（portrait-three-page-shell 迭代轮：构建完成自动交付已定，「构建后自动安装」开关随
+ * 设置收敛删除——交付完成的下一棒就是确保通用 App 在位）。
  * 另有全局入口 [guideUniversal]：构建发起前的一次性预检（不拦构建——用户跳过或没装完，
  * 交付时 PlacementState 挂起并再走到安装通道）。
  *
@@ -101,10 +102,6 @@ class BuildToPlayCoordinator @Inject constructor(
     }
 
     private fun onPlaced(placed: PlacedGame) {
-        if (!prefs.bool(PrefsStore.AUTO_INSTALL, true)) {
-            AppLog.line("构建后自动装通用 App 关着：交付完成即止（「玩」入口自带安装引导）")
-            return
-        }
         enqueue(placed)
     }
 

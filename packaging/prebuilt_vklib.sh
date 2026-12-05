@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# Prebuild the on-device-offline-shaders P1 payload tools on the Mac (tasks 2.1/2.2):
+#
+#   bash packaging/prebuilt_vklib.sh
+#
+# Outputs (staged, payload-ready; build_payload.sh copies the whole dsh_vklib/ dir into
+# $work/tool/s2a/Binaries/Prepare/):
+#   /tmp/s2a-vklib-prebuilt/dsh_vklib/
+#     dsh_vklib                      the .NET AppHost (linux-arm64 glibc ELF; framework-dependent)
+#     dsh_vklib.dll + deps.json + runtimeconfig.json + dependency dlls/satellites
+#     .src_digest                    = staged tree's dsh_batch.src_digest(S2A.DshVkLib.csproj)
+#     .vkfpv                         = VkFp.V (16 hex), msbuild -t:VkFpPrint on the same source
+#     libdsx.so                      graphics/dsx Makefile linux target, cross-built glibc
+#
+# Why framework-dependent (design 预留回退，over the bionic NativeAOT main path): the bionic Exe
+# publish cannot link (ILCompiler has no Android crt) and patch_interp would break a bionic
+# interpreter anyway (proposal.md 偏差 2). The AppHost rides the exact mechanism nx_unpack
+# already uses: patch_interp points its PT_INTERP at the payload rootfs loader, DOTNET_ROOT
+# (guestEnv) gives it hostfxr + the shared runtime, dsh_vklib.py's NAMES lookup finds the file
+# named `dsh_vklib` and prebuilt()/fp() hit unchanged (v0.7.0 needs no lookup patch).
+#
+# Why glibc libdsx (not the design's original NDK bionic target): the process that dlopens it
+# is the payload's glibc runtime. Sysroot is nx2android's tools/arm64-sysroot — the NX2A_CACHE
+# payload rootfs tar has /usr/include but NOT the Debian C++ headers (usr/include/c++/N was
+# pruned); arm64-sysroot is the same Debian 13 set the payload rootfs came from (glibc
+# 2.41-12+deb13u4 / libstdc++.so.6.0.33 in both, checked), plus the GCC-14 install dir clang
+# needs for crt*/libgcc.
+#
+# Device-dependent checks (NOT done here): running the AppHost and dlopen'ing libdsx need the
+# real guest. They are first exercised when build_payload.sh assembles the payload and finally
+# on the device (P2).
+set -euo pipefail
+
+REF=${S2ARM_REF:-134f7c8f335fef6f495d4e9cec6febe06e4c7868}   # = v0.7.0, same pin as build_payload.sh
+SRC=${S2A_SRC:-/tmp/s2a-070-src}                             # read-only working copy (shared clone)
+REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
+SYSROOT=${S2A_DSX_SYSROOT:-${HOME}/mygitworks/nx2android/tools/arm64-sysroot}
+CLANG=${S2A_DSX_CLANG:-/opt/homebrew/opt/llvm/bin}           # full LLVM (Apple clang has no linux target)
+OUT=${S2A_PREBUILT_VKLIB_OUT:-/tmp/s2a-vklib-prebuilt}
+STAGE=$OUT/dsh_vklib
+
+# ---- source snapshot -----------------------------------------------------------------------
+if [[ ! -d $SRC/.git ]] || [[ $(git -C "$SRC" rev-parse HEAD 2>/dev/null) != "$REF" ]]; then
+    rm -rf "$SRC"
+    git clone --shared -q "$REPO" "$SRC"
+    git -C "$SRC" checkout -q --detach "$REF"
+fi
+[[ $(git -C "$SRC" rev-parse HEAD) == "$REF" ]] || { echo "源快照不对: $SRC" >&2; exit 1; }
+
+DOTNET=$(bash "$SRC/android/cs/build.sh" --print-dotnet | tail -1)
+[[ -x $DOTNET ]] || { echo "no dotnet from android/cs/build.sh --print-dotnet" >&2; exit 1; }
+DN_ENV=(DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1)
+echo ">> dotnet: $DOTNET / ref: $REF"
+
+# ---- ① dsh_vklib publish (framework-dependent, linux-arm64) ---------------------------------
+rm -rf "$OUT/publish" "$OUT/dsx" && mkdir -p "$OUT/publish"
+env "${DN_ENV[@]}" "$DOTNET" publish "$SRC/graphics/tools/direct/vklib/S2A.DshVkLib.csproj" \
+    -c Release -r linux-arm64 --no-self-contained -o "$OUT/publish" -nologo -v q \
+    || { echo "dsh_vklib publish 失败" >&2; exit 1; }
+for f in dsh_vklib dsh_vklib.dll dsh_vklib.runtimeconfig.json dsh_vklib.deps.json; do
+    [[ -e $OUT/publish/$f ]] || { echo "publish 缺 $f" >&2; exit 1; }
+done
+file "$OUT/publish/dsh_vklib" | grep -q "ELF 64-bit LSB.*ARM aarch64" \
+    || { echo "AppHost 不是 linux aarch64 ELF: $(file "$OUT/publish/dsh_vklib")" >&2; exit 1; }
+
+# ---- ② sidecars from the same tree (the guest runs the same two scripts) --------------------
+V=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC/graphics/tools/direct/vklib/dsh_vklib.py" --src-digest)
+D=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC/graphics/tools/direct/vklib/dsh_vklib.py" fp)
+[[ $V =~ ^[0-9a-f]{64}$ ]] || { echo "src_digest 不像 sha256: '$V'" >&2; exit 1; }
+[[ $D =~ ^[0-9a-f]{16}$ ]] || { echo "VkFp.V 不是 16 hex: '$D'" >&2; exit 1; }
+X=$(PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC/translator/dmsh_chain.py" --xfp)
+[[ $X =~ ^[0-9a-f]{16}$ ]] || { echo "Xfp 不是 16 hex: '$X'" >&2; exit 1; }
+echo ">> src_digest=$V  VkFp.V=$D  Xfp=$X"
+
+# ---- ③ libdsx.so: graphics/dsx Makefile linux target, cross toolchain -----------------------
+# CC 不带 -fuse-ld=lld：Makefile 的 C 循环带 -Werror，链接器选项在 -c 下报 unused 而 fail。
+COMMON=(--target=aarch64-linux-gnu --sysroot=$SYSROOT
+        --gcc-install-dir=$SYSROOT/usr/lib/gcc/aarch64-linux-gnu/14
+        -isystem $SYSROOT/usr/include/c++/14
+        -isystem $SYSROOT/usr/include/aarch64-linux-gnu/c++/14
+        -isystem $SYSROOT/usr/include/c++/14/backward
+        -isystem $SYSROOT/usr/include/aarch64-linux-gnu)
+[[ -d $SYSROOT/usr/include/c++/14 && -e $SYSROOT/usr/lib/gcc/aarch64-linux-gnu/14/crtbeginS.o ]] \
+    || { echo "sysroot 缺 Debian C++ 头 / GCC-14 安装: $SYSROOT" >&2; exit 1; }
+make -s -j"$(getconf _NPROCESSORS_ONLN)" -C "$SRC/graphics/dsx" ROOT="$SRC" SRCDIR="$SRC/graphics/dsx" \
+    OUT="$OUT/dsx" CC="$CLANG/clang ${COMMON[*]}" CXX="$CLANG/clang++ ${COMMON[*]} -fuse-ld=lld" \
+    "$OUT/dsx/linux/libdsx.so" 2>&1 | grep -v "unused during compilation" \
+    || { echo "libdsx.so 交叉编译失败" >&2; exit 1; }
+
+# ---- ④ stage the payload dir (whole publish output minus pdbs, + sidecars + libdsx) ---------
+rm -rf "$STAGE" && mkdir -p "$STAGE"
+rsync -a --exclude='*.pdb' "$OUT/publish/" "$STAGE/"
+printf '%s\n' "$V" > "$STAGE/.src_digest"
+printf '%s\n' "$D" > "$STAGE/.vkfpv"
+cp "$OUT/dsx/linux/libdsx.so" "$STAGE/libdsx.so"
+"$CLANG/llvm-strip" --strip-debug "$STAGE/libdsx.so"   # 载荷不带调试段（engine 二进制同口径）；动态符号保留
+chmod 755 "$STAGE/dsh_vklib" "$STAGE/libdsx.so"
+
+# ---- ⑤ verify (all red here = stop, nothing ships) ------------------------------------------
+echo ">> verify"
+# libdsx: ELF / deps / ABI exports (dsx_abi.h's NXGAL_API set, all `nxgal_`)
+file "$STAGE/libdsx.so" | grep -q "ELF 64-bit LSB shared object, ARM aarch64" \
+    || { echo "libdsx.so 不是 aarch64 ELF shared object" >&2; exit 1; }
+NEED=$("$CLANG/llvm-readelf" -d "$STAGE/libdsx.so" | grep -c "NEEDED.*lib\(stdc++\.so\.6\|m\.so\.6\|gcc_s\.so\.1\|c\.so\.6\)")
+[[ $NEED == 4 ]] || { echo "libdsx.so 动态依赖不对（要 libc/libm/libstdc++/libgcc 四件）" >&2; exit 1; }
+for sym in nxgal_spv_loop_guard nxgal_spv_harden nxgal_spv_free nxgal_dmsh_xc nxgal_dmsh_xc_free \
+           nxgal_dmsh_xc_tess nxgal_dmsh_color_round nxgal_dmsh_spill; do
+    "$CLANG/llvm-nm" -D --defined-only "$STAGE/libdsx.so" | grep -q " $sym\$" \
+        || { echo "libdsx.so 缺导出: $sym" >&2; exit 1; }
+done
+
+# guest lookup paths, on the staged dir with the staged tree (what the guest will do):
+#   prebuilt() must hit (digest match + AppHost file present) and fp() must read .vkfpv
+S2A_PREBUILT_TOOLS="$OUT" PYTHONDONTWRITEBYTECODE=1 python3 -I "$SRC" "$D" <<'PY'
+import importlib.util, sys
+root, want = sys.argv[1], sys.argv[2]
+spec = importlib.util.spec_from_file_location("s2a_dsh_vklib", root + "/graphics/tools/direct/vklib/dsh_vklib.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+pb = m.prebuilt()
+assert pb is not None, "prebuilt() 未命中（digest / AppHost 文件不对）"
+assert pb[1] == root + "/dsh_vklib", f"prebuilt() 指错: {pb[1]}"
+got = m.fp()
+assert got == want, f"fp() = {got}, .vkfpv 是 {want}"
+print(f"   prebuilt() -> {pb[0]}\n   fp() -> {got}（读 .vkfpv，不碰 dotnet）")
+PY
+
+# bundle_engine 同口径对拍（launchers/macos/bundle_engine.py 436-449）：
+#   vk_want = sha256("vkfp 1\0" + VkFp.V + "\0" + Xfp)[:16]；宿主 dotnet 跑同一份 dll --fp，必须相等
+WANT=$(python3 -c "import hashlib,sys; print(hashlib.sha256(('vkfp 1\0'+sys.argv[1]+'\0'+sys.argv[2]).encode()).hexdigest()[:16])" "$D" "$X")
+GOT=$(cd "$STAGE" && env "${DN_ENV[@]}" "$DOTNET" dsh_vklib.dll --fp)
+[[ $GOT =~ ^[0-9a-f]{16}$ ]] || { echo "宿主 dotnet 跑 dsh_vklib.dll --fp 失败: '$GOT'" >&2; exit 1; }
+[[ $GOT == "$WANT" ]] || { echo "内置件自报指纹 $GOT != 源码合算 $WANT（bundle_engine 口径）" >&2; exit 1; }
+echo "   dsh_vklib --fp -> $GOT = vk_want ✓"
+
+rm -rf "$OUT/publish" "$OUT/dsx" "$OUT/digest.txt" "$OUT/vkfpv.txt" "$OUT/vkfpv.err" "$OUT/xfp.txt"
+du -sh "$STAGE"
+echo ">> staged: $STAGE"

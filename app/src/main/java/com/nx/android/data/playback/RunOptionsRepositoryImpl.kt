@@ -1,7 +1,6 @@
 package com.nx.android.data.playback
 
 import com.nx.android.core.di.IoDispatcher
-import com.nx.android.domain.drivers.DriverRepository
 import com.nx.android.domain.playback.EnvSwitchChoice
 import com.nx.android.domain.playback.RunOptionsRepository
 import com.nx.android.domain.playback.RunOptionsSnapshot
@@ -21,7 +20,6 @@ import kotlinx.coroutines.withContext
 @Singleton
 class RunOptionsRepositoryImpl @Inject constructor(
     @IoDispatcher private val io: CoroutineDispatcher,
-    private val driverRepository: DriverRepository,
 ) : RunOptionsRepository {
     private val locks = ConcurrentHashMap<String, Mutex>()
 
@@ -30,43 +28,29 @@ class RunOptionsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun update(
-        pack: File, language: String?, driver: String?,
+        pack: File, language: String?,
         replay: EnvSwitchChoice, menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice,
         externalDisplay: Boolean,
     ): RunOptionsSnapshot = withContext(io) {
         lock(pack).withLock {
-            PackEnvStore.set(pack, language, driver, replay, menuButton, movieFast, externalDisplay)
+            PackEnvStore.set(pack, language, replay, menuButton, movieFast, externalDisplay)
             snapshot(pack)
         }
     }
 
     private fun lock(pack: File): Mutex = locks.computeIfAbsent(pack.canonicalPath) { Mutex() }
 
-    /**
-     * The default driver: a game whose driver was never picked runs on the app's built-in one. The row is written
-     * once — from then on the player's own choice is what the row says, the device's own driver included (an empty
-     * row). No built-in driver (an app built without it, or it could not be unpacked) leaves the row as it is.
-     */
-    private suspend fun snapshot(pack: File): RunOptionsSnapshot {
-        applyDefaultDriver(pack)
-        val current = PackEnvStore.current(pack)
-        return RunOptionsSnapshot(
-            languages = PackEnvStore.languages(pack),
-            packDrivers = PackEnvStore.drivers(pack),
-            language = current.first,
-            driver = current.second,
-            replay = PackEnvStore.mtReplay(pack),
-            menuButton = PackEnvStore.menuButton(pack),
-            movieFast = PackEnvStore.movieFast(pack),
-            externalDisplay = PackEnvStore.externalDisplay(pack),
-        )
-    }
+    // 数据包 env.txt 的默认驱动（applyDefaultDriver / DM_VK_DRIVER 行）已随 gpu-driver-select 3.3
+    // 下线：两件套世界里通用 App 不读数据包 env.txt，驱动选择收敛到全局 selected.txt。
 
-    private suspend fun applyDefaultDriver(pack: File) {
-        if (PackEnvStore.current(pack).second != null) return
-        val builtIn = driverRepository.builtIn() ?: return
-        PackEnvStore.ensureDriverDefault(pack, builtIn.library.absolutePath)
-    }
+    private fun snapshot(pack: File): RunOptionsSnapshot = RunOptionsSnapshot(
+        languages = PackEnvStore.languages(pack),
+        language = PackEnvStore.language(pack),
+        replay = PackEnvStore.mtReplay(pack),
+        menuButton = PackEnvStore.menuButton(pack),
+        movieFast = PackEnvStore.movieFast(pack),
+        externalDisplay = PackEnvStore.externalDisplay(pack),
+    )
 }
 
 @Module

@@ -255,10 +255,9 @@ class MainActivity : ComponentActivity() {
         onPlayGame = { e -> playPlaced(e) },
         // 玩（卡片墙）：已构建 / 已交付卡片点卡——与详情页的「玩」同一条链
         onPlayPlaced = { placed -> playPlaced(placed) },
-        // 构建后自动装通用 App（swap-delivery-to-two-piece）：默认开；关 = 交付完成即止
-        autoInstall = { prefs.bool(PrefsStore.AUTO_INSTALL, true) },
-        onSetAutoInstall = { on -> prefs.put(PrefsStore.AUTO_INSTALL, on) },
         autoInstallOf = { titleId -> buildToPlay.stateFor(titleId) },
+        // 本机载荷 stamp（迭代轮）：构建记录 / 卡片徽章按它比对出「管线已更新，可重新构建」
+        payloadStamp = { environmentSetup.payloadStamp },
         // 通用 App 的安装态与更新入口（portrait-three-page-shell S2）：设置的环境分区与引导步
         // 共用这一个判定；更新 = 覆盖装（不丢数据），走同一条安装链
         universalState = { gameApps.universalState() },

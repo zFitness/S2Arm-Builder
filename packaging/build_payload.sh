@@ -37,6 +37,8 @@ S2ARM_REF=${S2ARM_REF:-134f7c8f335fef6f495d4e9cec6febe06e4c7868}   # = v0.7.0（
 S2A_ENGINE=${S2A_ENGINE:-/tmp/s2a-engine}
 S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
+# on-device-offline-shaders P1 的预编内置件目录（packaging/prebuilt_vklib.sh 的产物）
+PREBUILT_VKLIB=${S2A_PREBUILT_VKLIB:-/tmp/s2a-vklib-prebuilt/dsh_vklib}
 ASSETS=$ROOT/app/src/main/assets
 
 # 出包硬门只要 capstone/lz4/numpy/PIL（oneclick.sh:128）+ zstandard（.nup 源）；
@@ -47,6 +49,9 @@ PY_DEPS="capstone==5.0.7 lz4==4.4.5 numpy==2.4.2 Pillow==12.3.0 zstandard==0.25.
 for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-linux-arm64.tar.gz" \
          "$S2A_ENGINE/universal-unsigned.apk" "$S2A_ENGINE/identity.json" \
          "$PAYLOAD_BIN/s2a-rewrite" "$PAYLOAD_BIN/nx_unpack/nx_unpack" "$PAYLOAD_BIN/zstd" "$PAYLOAD_BIN/xxd" "$PAYLOAD_BIN/xz" \
+         "$PREBUILT_VKLIB/dsh_vklib" "$PREBUILT_VKLIB/dsh_vklib.dll" \
+         "$PREBUILT_VKLIB/dsh_vklib.runtimeconfig.json" "$PREBUILT_VKLIB/dsh_vklib.deps.json" \
+         "$PREBUILT_VKLIB/.src_digest" "$PREBUILT_VKLIB/.vkfpv" "$PREBUILT_VKLIB/libdsx.so" \
          "$ROOT/design/logo-universal.png"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done

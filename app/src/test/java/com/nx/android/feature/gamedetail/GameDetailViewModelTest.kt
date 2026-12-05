@@ -99,14 +99,14 @@ class GameDetailViewModelTest {
         private val values = mutableMapOf<String, RunOptionsSnapshot>()
         override suspend fun read(pack: File): RunOptionsSnapshot {
             readPacks += pack
-            return values.getOrPut(pack.path) { RunOptionsSnapshot(language = null, driver = null) }
+            return values.getOrPut(pack.path) { RunOptionsSnapshot(language = null) }
         }
         override suspend fun update(
-            pack: File, language: String?, driver: String?,
+            pack: File, language: String?,
             replay: EnvSwitchChoice, menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice,
             externalDisplay: Boolean,
         ): RunOptionsSnapshot =
-            RunOptionsSnapshot(language = language, driver = driver, replay = replay,
+            RunOptionsSnapshot(language = language, replay = replay,
                 menuButton = menuButton, movieFast = movieFast, externalDisplay = externalDisplay).also { values[pack.path] = it }
     }
 

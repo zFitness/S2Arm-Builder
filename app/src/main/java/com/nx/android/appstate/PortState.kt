@@ -29,6 +29,7 @@ class PortState @Inject constructor(
     private val prefs: PrefsStore,
     private val locale: AppLocale,
     private val sessions: BuildSessionRepository,
+    private val environmentSetup: com.nx.android.domain.environment.EnvironmentSetup,
 ) {
 
     /** A finished (or interrupted) port, for the builds page's history */
@@ -41,6 +42,8 @@ class PortState @Inject constructor(
         val id: String = "",
         val legacy: Boolean = false,
         val logAvailable: Boolean = true,
+        // 这局构建用的载荷 stamp（portrait-three-page-shell 迭代轮）：与当前载荷不同 = 管线已更新
+        val stamp: String = "",
     )
 
     var phase by mutableStateOf(PortPhase.IDLE); private set
@@ -75,7 +78,7 @@ class PortState @Inject constructor(
 
     /** The port begins: fresh state, and the marker that survives the process (the interrupted case reads it) */
     fun begin(game: String) {
-        val session = sessions.create(game)
+        val session = sessions.create(game, environmentSetup.payloadStamp)
         history = sessions.load().map(::toRecord)
         phase = PortPhase.RUNNING
         buildId = session.id
@@ -223,5 +226,5 @@ class PortState @Inject constructor(
     }
 
     private fun toRecord(s: BuildSession) = Record(s.game, s.phase, s.output, s.startedAt, s.seconds,
-        s.id, s.legacy, s.logAvailable)
+        s.id, s.legacy, s.logAvailable, s.stamp)
 }

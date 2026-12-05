@@ -40,6 +40,7 @@ data class BuildFact(
     val phase: PortPhase,      // RUNNING = 构建中；FAILED = 失败态；CANCELLED/INTERRUPTED = 回到未构建
     val startedAt: Long,
     val reason: String = "",
+    val stamp: String = "",    // 这局构建用的载荷 stamp（迭代轮：与当前载荷比对出「管线已更新」）
 )
 
 /** 卡片墙的一张卡：一个游戏（titleId）+ 它的态与各来源的事实 */
@@ -52,9 +53,19 @@ data class LibraryCard(
     val entry: GameEntry? = null,         // 上游库卡（详情页 / 构建入口用；仅装机而来的卡没有）
     val sourcePath: String? = null,       // 再构建带的源文件（entry 的记忆，或失败那局的源）
     val lastBuildAt: Long = 0,            // 最近构建时间（卡片上的时间行）
+    val stamp: String = "",               // 最近一局构建的载荷 stamp（空 = 无记录 / 构建中）
 ) {
     /** 卡片的稳定标识：一个 titleId 一张卡 */
     val key: String get() = titleId
+
+    /**
+     * 管线徽章（portrait-three-page-shell 迭代轮）：最近一局用的载荷 stamp 与当前载荷不同
+     * = 载荷升级过，可以重新构建走新管线（单款「更新」）。空 stamp（无记录 / 构建中 / 旧
+     * 记录没存过）不算旧——没有可比对的历史就不虚报。
+     */
+    fun pipelineStale(currentStamp: String): Boolean =
+        stamp.isNotEmpty() && currentStamp.isNotEmpty() &&
+            !stamp.equals(currentStamp, ignoreCase = true)
 }
 
 /** 态推导：纯规则（不碰 Android，JVM 上跑测试） */
@@ -113,6 +124,7 @@ object LibraryBoard {
                 entry = entry,
                 sourcePath = entry?.sourcePath ?: latest?.game,
                 lastBuildAt = maxOf(latest?.startedAt ?: 0, placed?.placedAt ?: 0),
+                stamp = latest?.stamp.orEmpty(),
             )
         }
         return cards.sortedBy { it.name.lowercase() }

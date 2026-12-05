@@ -109,8 +109,6 @@ import com.nx.android.feature.logs.LogOverlay
 import com.nx.android.feature.onboarding.OnboardingScreen
 import com.nx.android.feature.onboarding.OnboardingViewModel
 import com.nx.android.feature.settings.SettingsScreen
-import com.nx.android.feature.settings.SettingsSection
-import com.nx.android.feature.storage.StorageViewModel
 import com.nx.android.feature.updates.UpdatePopup
 import com.nx.android.feature.updates.UpdateViewModel
 import com.nx.android.feature.updates.openIssues
@@ -153,11 +151,10 @@ data class AppActions(
     val onPlayGame: (GameEntry) -> Unit = {},
     // 玩（卡片墙）：已构建 / 已交付卡片点卡拉起通用 App（与 onPlayGame 同一条链）
     val onPlayPlaced: (com.nx.android.domain.PlacedGame) -> Unit = {},
-    // 构建后自动装通用 App（build-to-play-automation）：开 = 交付后自动引导安装（默认开）；关 = 交付完成即止
-    val autoInstall: () -> Boolean = { true },
-    val onSetAutoInstall: (Boolean) -> Unit = {},
-    // 自动安装链的状态查询（titleId → 状态；null = 链没跑过 / 开关关着）：完成卡、库页卡、详情抽屉显示失败原因
+    // 自动安装链的状态查询（titleId → 状态；null = 链没跑过）：完成卡、库页卡、详情抽屉显示失败原因
     val autoInstallOf: (String) -> com.nx.android.appstate.BuildToPlayCoordinator.Ui? = { null },
+    // 本机载荷 stamp（迭代轮）：构建记录 / 卡片徽章按它比对出「管线已更新，可重新构建」
+    val payloadStamp: () -> String = { "" },
     // 通用 App 的安装态（portrait-three-page-shell S2）：设置的环境分区与引导步共用这一个判定
     val universalState: () -> UniversalAppCheck.State = { UniversalAppCheck.State.APK_MISSING },
     // 通用 App 的安装 / 更新入口（既有安装通道：静默 → 系统安装器回退；覆盖装不丢数据）
@@ -233,7 +230,6 @@ fun AppRoot(
                         port,
                         library,
                         onboarding,
-                        envBuildViewModel.build,
                         environmentSetup,
                         actions,
                         startTab,
@@ -375,7 +371,7 @@ fun AppRoot(
 @Composable
 fun MainScreen(
     prefs: PrefsStore, locale: AppLocale, port: PortState, library: LibraryState,
-    onboarding: OnboardingState, envBuild: EnvBuildState,
+    onboarding: OnboardingState,
     environmentSetup: EnvironmentSetup, actions: AppActions, startTab: Int,
     launchBuildId: String,
     pageState: PageStateStore,
@@ -400,10 +396,15 @@ fun MainScreen(
             buildsViewModel.openBuild(launchBuildId)
         }
     }
-    val storageViewModel: StorageViewModel = hiltViewModel()
     val updateViewModel: UpdateViewModel = hiltViewModel()
     val environmentCheckViewModel: EnvironmentCheckViewModel = hiltViewModel()
     val environmentCheckUiState by environmentCheckViewModel.uiState.collectAsStateWithLifecycle()
+    // GPU 驱动（gpu-driver-select）：全局驱动的只读指示（构建卡 / 详情面板）与选择页共用一个 VM
+    val driverViewModel: com.nx.android.feature.drivers.GpuDriverViewModel = hiltViewModel()
+    val driverUi by driverViewModel.uiState.collectAsStateWithLifecycle()
+    val driverLabel = driverViewModel.label(driverUi.state.selected)
+    // 驱动选择页：设置环境区驱动行 / 构建卡指示 / 详情面板指示都跳这里
+    var driverPage by rememberSaveable { mutableStateOf(false) }
 
     // 选中卡片的背景铺满整块屏幕：顶栏透明画在图上，两个页签共用这层背景
     //（背景跟游戏区选中卡走——库页并进构建页后，选中态还在 LibraryState 上）
@@ -432,15 +433,16 @@ fun MainScreen(
                         actions,
                         onRequest,
                         onLog,
-                        // 目标卡的 keys 提示跳设置：关于&设置页签（三页壳后不再有独立设置入口）
-                        onOpenSettings = { tab = Tab.SETTINGS.ordinal },
+                        // 构建卡的驱动只读指示跳驱动选择页（gpu-driver-select 3.5）
+                        onOpenDrivers = { driverPage = true },
+                        driverLabel = driverLabel,
                     )
 
                     Tab.SETTINGS -> SettingsScreen(
-                        onboarding, envBuild, updateViewModel,
-                        storageViewModel, actions,
-                        onRequest,
-                        section = settingsSection, onSelectSection = { settingsSection = it },
+                        onboarding, updateViewModel,
+                        actions,
+                        driverLabel = driverLabel,
+                        onOpenDrivers = { driverPage = true },
                     )
                 }
             }
@@ -460,7 +462,7 @@ fun MainScreen(
         ) {
             panelFile.value?.let { f ->
                 GameDetailRoute(
-                    lib, port, f, emptyList(), actions,
+                    lib, port, f, actions,
                     onGoBuilds = {
                         buildsViewModel.setTarget(lib.buildsTarget); tab = Tab.BUILDS.ordinal
                     }, onRequest = onRequest,
@@ -468,9 +470,22 @@ fun MainScreen(
                     onOpenAgent = { },
                     agentVisible = false,
                     onClose = { lib.selected = null },
+                    // 详情面板的驱动只读指示跳驱动选择页（gpu-driver-select 3.6）
+                    onOpenDrivers = {
+                        lib.selected = null
+                        driverPage = true
+                    },
                     navActive = false,
                 )
             }
+        }
+        // GPU 驱动选择页（gpu-driver-select 简化拍板）：盖在页签上，整屏画——它在详情面板的
+        // AnimatedVisibility 之外（面板开着时跳驱动的动作会先收面板），自己独立成层
+        if (driverPage) {
+            BackHandler { driverPage = false }
+            com.nx.android.feature.drivers.GpuDriverScreen(
+                onClose = { driverPage = false },
+            )
         }
         // 助手看得见的页面状态：写进一份快照文件（原给助手读；agent 已砍，快照机制保留——
         // 它记的是「玩家此刻在哪一页哪一局」，后续的构建核心接入还用得上）
@@ -532,9 +547,6 @@ fun MainScreen(
         }
     }
 }
-
-/** 设置页记住上次看的分区：页签在两页间切换，分区记忆跟设置页走（语义与旧覆盖页一致） */
-private var settingsSection by mutableStateOf(SettingsSection.ENVIRONMENT)
 
 @Composable
 private fun BottomNav(selected: Int, onSelect: (Tab) -> Unit) {

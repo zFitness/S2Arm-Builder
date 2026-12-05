@@ -29,6 +29,12 @@ text at `nxnative/dm/android/gfx_vk_lsfg-LICENSE.txt`.
 - **Python modules** (lz4, capstone, pillow, fonttools, pyyaml, pycryptodome,
   backports.zstd) and **the .NET runtime**, fetched at build time into the
   app's payload.
+- **GPU 驱动**（gpu-driver-select，拍板 D2）：StevenMXZ/Adreno-Tools-Drivers 的两个 Turnip v39
+  zip（`Turnip_Gen8_V39.zip`、`Turnip_v27.0.0-R2.zip`），构建期按固定 release URL 下载（sha256
+  钉在 app/build.gradle.kts）打进 assets，玩家在设置里一键安装到通用 App。Turnip 是 Mesa 的
+  freedreno（turnip）Vulkan 驱动，**MIT 许可**，zip 再分发合规；来源与清单见
+  `openspec/changes/gpu-driver-select/design.md`。上游仓库
+  https://github.com/StevenMXZ/Adreno-Tools-Drivers 。
 - **No game content**: the app ships no game files, no keys, no firmware and
   nothing extracted from them. It ports the player's own game files, which the
   player supplies.

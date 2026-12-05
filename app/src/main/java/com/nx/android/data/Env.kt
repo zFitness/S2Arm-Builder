@@ -74,7 +74,7 @@ class Env @Inject constructor(@ApplicationContext ctx: Context) : EnvironmentSet
     // ---- the facts the environment pages show (the S2Arm 口径) ------------------------------------------------
 
     /** The stamp the app's payload carries (empty when the app carries none) */
-    val payloadStamp: String
+    override val payloadStamp: String
         get() = s2a.payloadStamp()
 
     /** The stamp the phone's environment was built with (empty when it was never built) */

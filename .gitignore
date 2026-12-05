@@ -5,6 +5,8 @@ build/
 local.properties
 *.iml
 .idea/
+# 内置 GPU 驱动的构建期下载缓存（gpu-driver-select：zip 不进 git，.cache/gpu-drivers/）
+.cache/
 # build outputs (upstream's rules, mapped to this repo's root layout)
 *.apk
 # the payload is a build artifact (packaging/build_payload.sh regenerates it)

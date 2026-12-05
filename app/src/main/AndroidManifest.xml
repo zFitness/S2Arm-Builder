@@ -114,6 +114,18 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- GPU 驱动写入通道（gpu-driver-select）：Shizuku 的标准 provider。它负责 binder 的自动
+             初始化（app 一启动就接上 Shizuku/Sui 的服务），玩家不装 Shizuku 时它静默失败（不再
+             依赖）。authorities 用 ${applicationId}.shizuku；exported 且带系统级权限——这是
+             Shizuku 的标准接法（adb 启动的 server 以 shell 身份来 bind，必须 export）。 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- The app's own folders (the runtime, the tools, the hosts, the saves, the logs) as a document
              provider: they show up as one root in the system picker and in the file managers that speak
              SAF, so the player can look at them and fix them without a computer. The permission is the

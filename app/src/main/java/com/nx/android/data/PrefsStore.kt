@@ -68,6 +68,10 @@ class PrefsStore @Inject constructor(@ApplicationContext ctx: Context) {
         // 通用 App 上次安装的 APK 指纹（portrait-three-page-shell S2）：安装链成功时写，与载荷
         // 里 universal-unsigned.apk 的 sha256 比对——不一致 = 运行时有新版，提示覆盖装
         const val UNIVERSAL_SHA = "universal.installed.sha256"
+        // GPU 驱动的本地台账（gpu-driver-select 3.1）：已装列表（JSON 数组）与上次已知的选择
+        // （目录名）。写通道不可用时状态页按台账显示，标「以重启 Shizuku 后核对为准」
+        const val DRIVER_INSTALLED = "driver.installed"
+        const val DRIVER_SELECTED = "driver.selected"
     }
 
     val prefs: SharedPreferences = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)

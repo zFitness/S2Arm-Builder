@@ -6,6 +6,12 @@ interface EnvironmentSetup {
     val lastCheck: String
 
     /**
+     * 本机载荷的 stamp（portrait-three-page-shell 迭代轮：构建记录带 stamp，「管线已更新」
+     * 徽章按它比对——记录里的 stamp 与当前不同 = 载荷升级过，可重新构建走新管线）。
+     */
+    val payloadStamp: String
+
+    /**
      * Whether the environment has to be built again: the app brought another one (an update) and the phone's
      * was built with the old one.
      */

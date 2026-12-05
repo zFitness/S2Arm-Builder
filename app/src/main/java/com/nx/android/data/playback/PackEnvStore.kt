@@ -4,11 +4,15 @@ import com.nx.android.domain.playback.EnvSwitchChoice
 import java.io.File
 
 /**
- * A data pack's run options: the game's language, the Vulkan driver, the run switches and the external display,
+ * A data pack's run options: the game's language, the run switches and the external display,
  * as env.txt rows (most are read by the host at its start; NX2A_EXTERNAL_DISPLAY is the app's own, read when the
- * game starts). The options come from the pack's lists (languages.txt, drivers.txt); writing
+ * game starts). The options come from the pack's lists (languages.txt); writing
  * replaces only the rows it owns, everything else (the profile's rows, the comments) stays. Free of Android, so
  * the tests run on the JVM.
+ *
+ * gpu-driver-select 3.3：驱动行（DM_VK_DRIVER）dormant——两件套世界通用 App 不读数据包 env.txt，
+ * 驱动选择收敛到全局 selected.txt（domain/drivers）。这行不再由本 store 写、也不从 owned 集里
+ * 裁（旧包里已写下的行原样保留，导出 APK 的旧链路 GameApkExportServiceImpl 还认它）。
  */
 internal object PackEnvStore {
 
@@ -19,37 +23,13 @@ internal object PackEnvStore {
             code.trim().takeIf { it.isNotEmpty() }?.let { it to (name.trim().ifEmpty { it }) }
         }
 
-    /** The pack's Vulkan drivers (drivers.txt names, kept when the pack really carries the file) */
-    fun drivers(pack: File): List<String> {
-        val dir = File(pack, "drivers")
-        return text(File(pack, "drivers.txt")).map { it.trim() }.filter { it.isNotEmpty() && File(dir, it).isFile }
-    }
-
-    /**
-     * The driver's field: the device's own driver, the drivers the app has installed, the ones the pack carries.
-     * Every choice is a value (what goes into env.txt) and a name (what the player reads): the installed drivers
-     * live in the app's own folder and are named by their path, the pack's by their file name. The device's own
-     * driver has no name here - the app names it in its own words, in the language the player reads.
-     * Free of Android, so the tests run on the JVM.
-     */
-    fun driverChoices(pack: File, installed: List<Pair<String, String>>): List<Pair<String, String?>> =
-        listOf("" to null) + installed + drivers(pack).map { it to it }
-
-    /**
-     * The rows' current values (DM_LANG, DM_VK_DRIVER), null when the row is absent.
-     *
-     * The driver's row has three states: absent (null) — the player never picked a driver, an empty value ("") —
-     * the player picked the device's own driver, and a value — the player picked that driver. The host reads an
-     * empty value as no driver at all (the device's own one), so the difference between absent and empty is the
-     * app's own: absent is where the default goes, empty is a choice the app keeps.
-     */
-    fun current(pack: File): Pair<String?, String?> {
-        var lang: String? = null; var drv: String? = null
+    /** The language's row (DM_LANG), null when the row is absent */
+    fun language(pack: File): String? {
         for (l in lines(pack)) {
             val (k, v) = splitRow(l)
-            if (k == "DM_LANG") lang = v else if (k == "DM_VK_DRIVER") drv = v
+            if (k == "DM_LANG") return v
         }
-        return lang to drv
+        return null
     }
 
     /**
@@ -89,41 +69,17 @@ internal object PackEnvStore {
     }
 
     /**
-     * The default driver: writes [driver] into the pack's row when the row is not there at all (the player never
-     * picked one). An empty row — the player picked the device's own driver — is left alone: the default never
-     * takes that choice back.
-     */
-    fun ensureDriverDefault(pack: File, driver: String) {
-        val (lang, drv) = current(pack)
-        if (drv != null) return
-        set(pack, lang, driver)
-    }
-
-    /** Sets the language and driver rows, leaving the switch rows as they were. */
-    fun set(pack: File, lang: String?, driver: String?) =
-        set(pack, lang, driver, mtReplay(pack), menuButton(pack), movieFast(pack), externalDisplay(pack))
-
-    /** Sets all rows; a caller that only changes one switch keeps the current values of the others. */
-    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice) =
-        set(pack, lang, driver, replay, menuButton(pack), movieFast(pack), externalDisplay(pack))
-
-    /** The three switches without the external display: the panel's older callers (tests, defaults). */
-    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice,
-            menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice) =
-        set(pack, lang, driver, replay, menuButton, movieFast, externalDisplay(pack))
-
-    /**
-     * Sets the rows (null removes one, an empty driver writes an empty row); the file's other lines keep their
+     * Sets the rows (null removes one); the file's other lines keep their
      * places. A switch row is dropped when it follows the profile, and appended as `1`/`0` for an explicit choice
      * so it overrides an earlier profile row in the host's sequential env parsing. The external display is a plain
      * boolean: on writes `1`, off drops the row (the row's absence is off — nothing else writes it).
      */
-    fun set(pack: File, lang: String?, driver: String?, replay: EnvSwitchChoice,
-            menuButton: EnvSwitchChoice, movieFast: EnvSwitchChoice, external: Boolean) {
-        val owned = setOf("DM_LANG", "DM_VK_DRIVER", "DM_VK_MT_REPLAY", "DM_MENU_BUTTON", "DM_MOVIE_FAST", "NX2A_EXTERNAL_DISPLAY")
+    fun set(pack: File, lang: String?, replay: EnvSwitchChoice = EnvSwitchChoice.FOLLOW,
+            menuButton: EnvSwitchChoice = EnvSwitchChoice.FOLLOW, movieFast: EnvSwitchChoice = EnvSwitchChoice.FOLLOW,
+            external: Boolean = externalDisplay(pack)) {
+        val owned = setOf("DM_LANG", "DM_VK_MT_REPLAY", "DM_MENU_BUTTON", "DM_MOVIE_FAST", "NX2A_EXTERNAL_DISPLAY")
         val rest = lines(pack).filter { l -> splitRow(l).first !in owned }.toMutableList()
         lang?.let { rest.add("DM_LANG=$it") }
-        driver?.let { rest.add("DM_VK_DRIVER=$it") }
         for ((key, value) in listOf(
             "DM_VK_MT_REPLAY" to replay, "DM_MENU_BUTTON" to menuButton, "DM_MOVIE_FAST" to movieFast,
         )) {

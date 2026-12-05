@@ -16,7 +16,6 @@ import com.nx.android.domain.LibraryLogic
 import com.nx.android.domain.PortablePack
 import com.nx.android.domain.Ported
 import com.nx.android.domain.GameCleanup
-import com.nx.android.domain.StorageUsage
 import com.nx.android.domain.library.GameLibraryRepository
 import dagger.Binds
 import dagger.Module
@@ -86,65 +85,6 @@ class GameLibraryRepositoryImpl @Inject constructor(
 
     override fun portsDirs(): List<File> = listOf(paths.ports) + StorageVolumes.removablePortsDirs(context).map { it.second }
 
-    /**
-     * 库里每个游戏的占用来源：工作区与它的数据包。
-     *
-     * 占用统计照着这个清单去量（见 `appstate/StorageUsageState.kt`）：一项 = 一个游戏，
-     * 项里若干段 = 若干目录（工作区 / 数据包）。每个卷上可能各有一份数据包，够不着的
-     * 那份（卡不在）标成「够不着」，不当成 0。
-     */
-    @Synchronized
-    override fun usageItems(games: List<GameEntry>): List<StorageUsage.Item> {
-        val items = ArrayList<StorageUsage.Item>()
-        val claimedPacks = HashSet<String>()
-        val claimedWork = HashSet<String>()
-
-        for (e in games) {
-            val parts = ArrayList<StorageUsage.Part>()
-            val work = e.work ?: GameCleanup.workspaceOf(e.titleId, workRoot())
-            if (work != null) {
-                parts += StorageUsage.Part(StorageUsage.Role.WORKSPACE, work.absolutePath)
-                claimedWork += work.absolutePath
-            }
-            for (p in packsOf(e)) {
-                parts += StorageUsage.Part(StorageUsage.Role.PACK, p.absolutePath)
-                claimedPacks += p.absolutePath
-            }
-            for (p in unreachablePacks(e)) {
-                parts += StorageUsage.Part(StorageUsage.Role.PACK, p.absolutePath, state = StorageUsage.State.UNKNOWN)
-            }
-            // 导入的包：文件在 App 之外（玩家自己挑的目录），App 不拥有那些字节，也不去量它
-            if (e.isImported && e.imported != null) {
-                parts += StorageUsage.Part(StorageUsage.Role.OUTSIDE, e.imported.path, state = StorageUsage.State.UNKNOWN)
-            }
-            items += StorageUsage.Item(
-                id = e.key,
-                name = e.label,
-                icon = e.pack?.icon?.absolutePath.orEmpty(),
-                // 快照要是不变的值：这里给一份拷贝，别把还在拼的列表挂出去
-                parts = parts.toList(),
-            )
-        }
-
-        // 兜底：占了地方却不对应库里任何游戏的东西（认不出是哪个游戏的工作区）。它们没人管，数字也该有人报。
-        val orphans = ArrayList<StorageUsage.Part>()
-        for (d in portsDirs()) {
-            for (p in d.listFiles() ?: emptyArray()) {
-                if (!p.isDirectory || p.absolutePath in claimedPacks) continue
-                orphans += StorageUsage.Part(StorageUsage.Role.PACK, p.absolutePath)
-            }
-        }
-        for (w in workRoot().listFiles() ?: emptyArray()) {
-            if (!w.isDirectory || w.absolutePath in claimedWork) continue
-            orphans += StorageUsage.Part(StorageUsage.Role.WORKSPACE, w.absolutePath)
-        }
-        if (orphans.isNotEmpty()) {
-            items += StorageUsage.Item(id = StorageUsage.ORPHAN_ID, name = "", parts = orphans.toList())
-        }
-        return items
-    }
-
-
     override fun internalPortsDir(): File = paths.ports
     override fun workRoot(): File = paths.work
     override fun existingWorkspace(titleId: String): File? =
@@ -213,6 +153,10 @@ class GameLibraryRepositoryImpl @Inject constructor(
         packPaths.remove(titleId)
         saveSources()
         savePackPaths()
+        // 交付台账一并清（portrait-three-page-shell 迭代轮：忘记构建记录后卡片要消失——
+        // 已交付卡的事实源就是这份台账）。只清 builder 自己的台账：通用 App 里的游戏与
+        // 存档在它的 media 目录，这里一个字节都不碰。
+        placedGames.remove(titleId)
     }
 
     /**

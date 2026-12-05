@@ -12,6 +12,8 @@ data class BuildSession(
     val progress: Float = 0f,
     val legacy: Boolean = false,
     val logAvailable: Boolean = true,
+    /** 这局构建用的载荷 stamp（portrait-three-page-shell 迭代轮）：与当前载荷比对出「管线已更新」 */
+    val stamp: String = "",
 ) {
     val terminal: Boolean get() = phase in setOf(PortPhase.DONE, PortPhase.FAILED, PortPhase.CANCELLED, PortPhase.INTERRUPTED)
 }

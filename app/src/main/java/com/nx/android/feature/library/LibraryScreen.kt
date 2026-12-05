@@ -59,6 +59,8 @@ import java.io.File
 @Composable
 fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
                     onRequest: (PickerRequest) -> Unit, onGoBuild: () -> Unit,
+                    onOpenRecord: (String) -> Unit = {},
+                    currentStamp: String = "",
                     uiState: LibraryUiState? = null, viewModel: LibraryViewModel? = null) {
 
     // a port ends: the cards' statuses are re-read
@@ -106,26 +108,44 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
     var confirmCancel by remember { mutableStateOf(false) }
 
     /**
-     * 点卡片 = 主操作：已构建 / 已交付直接拉起通用 App（无中间确认页；通用 App 没装时由
-     * MainActivity 走安装引导），构建中去看进度，失败 / 未构建去构建（重试带同一源）。
+     * 点卡片本体（迭代轮交互修正：与「玩」分离）：已构建 / 已交付 → 详情抽屉（不跳转、
+     * 不起局）；构建中 → 进度与日志（工作流视图）；失败 → 错误详情（那一局的构建记录）；
+     * 未构建 → 构建（目标带同一源）。「玩」在卡上的明确按钮上（仅已交付态）。
      */
-    fun cardAction(card: LibraryCard) {
+    fun bodyAction(card: LibraryCard) {
         when (card.state) {
-            // 玩：拉起通用 App 库页（游戏在它里面起局）；没装 / 被停用 / 起不来由 MainActivity 说人话
-            CardState.BUILT, CardState.DELIVERED -> card.placed?.let { actions.onPlayPlaced(it) }
+            CardState.BUILT, CardState.DELIVERED ->
+                card.entry?.let { e -> viewModel?.selectGame(e) ?: run { lib.selected = e } }
+                    ?: actions.onToast(locale.str(R.string.lib_details_unavailable))
             CardState.BUILDING -> {
                 // 去看进度：目标带上在跑的那个（与上游「查看构建」同一条路）
                 val target = port.gameFile.takeIf { port.running }?.let { File(it) }
                 viewModel?.setBuildTarget(target) ?: run { lib.buildsTarget = target }
                 onGoBuild()
             }
+            CardState.FAILED ->
+                // 错误详情：那一局的构建记录（任务详情里有失败原因与日志）
+                if (card.build?.sessionId?.isNotEmpty() == true) onOpenRecord(card.build.sessionId)
+                else buildCard(card)
+            CardState.NOT_BUILT -> buildCard(card)
+        }
+    }
+
+    /** 卡上的明确动作：失败的重试（带同一源去构建） */
+    fun primaryAction(card: LibraryCard) {
+        when (card.state) {
             CardState.FAILED, CardState.NOT_BUILT -> buildCard(card)
+            // 已构建 / 已交付 / 构建中的本体点击各归其位；按钮只对失败生效，其余不达
+            else -> bodyAction(card)
         }
     }
 
     val libraryActions = LibraryActions(
         onSelect = { i -> viewModel?.selectHero(i, cards.size) ?: lib.selectHero(i, cards.size) },
-        onAction = { card -> cardAction(card) },
+        onBody = { card -> bodyAction(card) },
+        onAction = { card -> primaryAction(card) },
+        onPlay = { card -> card.placed?.let { actions.onPlayPlaced(it) } },
+        onUpdate = { card -> buildCard(card) },
         onCancelBuild = { confirmCancel = true },
         onDetails = { card ->
             card.entry?.let { e -> viewModel?.selectGame(e) ?: run { lib.selected = e } }
@@ -156,6 +176,7 @@ fun GameAreaSection(lib: LibraryState, port: PortState, actions: AppActions,
         // 自动安装链（build-to-play-automation）：已就位卡的链状态（安装中 / 失败原因）
         chainOf = { card -> actions.autoInstallOf(card.titleId) },
         actions = libraryActions,
+        currentStamp = currentStamp,
     )
 
     // 取消构建的确认框：与构建页同一个问法（结果卡与进度卡上是同一个动作）
@@ -194,6 +215,7 @@ internal fun LibraryContent(
     iconLoader: (LibraryCard, Int) -> Bitmap?,
     chainOf: (LibraryCard) -> BuildToPlayCoordinator.Ui?,
     actions: LibraryActions,
+    currentStamp: String = "",
 ) {
     Column(Modifier.fillMaxWidth()) {
         if (cards.isEmpty()) {
@@ -221,11 +243,15 @@ internal fun LibraryContent(
             liveProgress = liveProgress,
             iconLoader = iconLoader,
             chainOf = chainOf,
+            onBody = actions.onBody,
             onSelect = actions.onSelect,
             onAction = actions.onAction,
+            onPlay = actions.onPlay,
+            onUpdate = actions.onUpdate,
             onCancelBuild = actions.onCancelBuild,
             onDetails = actions.onDetails,
             onViewLog = actions.onViewLog,
+            currentStamp = currentStamp,
         )
     }
 }
@@ -235,7 +261,14 @@ internal fun LibraryContent(
  */
 internal data class LibraryActions(
     val onSelect: (Int) -> Unit,
+    /** 点卡片本体：已构建/已交付 → 详情抽屉，构建中 → 进度，失败 → 错误详情，未构建 → 构建 */
+    val onBody: (LibraryCard) -> Unit,
+    /** 卡上的明确动作（失败的重试） */
     val onAction: (LibraryCard) -> Unit,
+    /** 「玩」（仅已交付态的明确按钮）：拉起通用 App */
+    val onPlay: (LibraryCard) -> Unit,
+    /** 「更新」（已交付且管线已更新）：用同一源重新构建（完成后自动交付） */
+    val onUpdate: (LibraryCard) -> Unit,
     val onCancelBuild: (LibraryCard) -> Unit,
     val onDetails: (LibraryCard) -> Unit,
     val onViewLog: (LibraryCard) -> Unit,
@@ -256,6 +289,7 @@ private fun LibraryContentPreview() {
             iconLoader = { _, _ -> null },
             chainOf = { null },
             actions = previewActions(),
+            currentStamp = "",
         )
     }
 }

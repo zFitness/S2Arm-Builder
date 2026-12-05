@@ -86,14 +86,15 @@ private fun sourceMatchesTarget(target: File, candidate: File): Boolean {
 fun BuildsRoute(viewModel: BuildsViewModel, libraryViewModel: LibraryViewModel, port: PortState,
                 keys: String, envReady: Boolean,
                 actions: AppActions, onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
-                onOpenSettings: () -> Unit = {}) {
+                onOpenDrivers: () -> Unit = {},
+                driverLabel: String? = null) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val locale = LocalAppLocale.current
     LaunchedEffect(uiState.running) { if (uiState.running) viewModel.buildStarted() }
     val libUi by libraryViewModel.uiState.collectAsStateWithLifecycle()
     BuildsScreen(viewModel.library, viewModel, libraryViewModel, libUi, port, uiState, keys, envReady, actions,
         onRequest, onLog,
-        onOpenSettings = onOpenSettings)
+        onOpenDrivers = onOpenDrivers, driverLabel = driverLabel)
 }
 
 @Composable
@@ -101,7 +102,8 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
                          libUi: LibraryUiState, port: PortState, uiState: BuildsUiState,
                          keys: String, envReady: Boolean, actions: AppActions,
                          onRequest: (PickerRequest) -> Unit, onLog: (String) -> Unit,
-                         onOpenSettings: () -> Unit = {}) {
+                         onOpenDrivers: () -> Unit = {},
+                         driverLabel: String? = null) {
     val running = uiState.running
     val target = uiState.target?.let(::File) ?: uiState.gameFile.takeIf { running }?.let { File(it) }
     val selected = uiState.history.firstOrNull { it.id == viewModel.selectedBuildId }
@@ -121,7 +123,8 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
                 onBack = { viewModel.closeBuild() },
             )
             target != null && viewModel.preparing && !running ->
-                TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest)
+                TargetCard(lib, uiState, viewModel, keys, envReady, target, actions, onRequest,
+                    driverLabel = driverLabel, onOpenDrivers = onOpenDrivers)
             current != null -> TaskDetail(
                 lib, current, viewModel, actions, onLog,
                 active = running,
@@ -129,14 +132,16 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
             )
             running -> ProgressCard(uiState, actions)
             else -> {
-                // 游戏区在最前（D5 的竖屏自上而下）：卡片墙 / 空态 + 选新游戏源 + 支持列表。
-                // 卡片的「构建 / 看构建」把目标交给工作流：页内状态切换，不跳页签。
+                // 游戏区在最前（D5 的竖屏自上而下）：卡片墙 / 空态 + 选新游戏源。
+                // 点卡片本体 = 详情 / 进度 / 错误详情 / 构建（迭代轮交互修正）；「玩」是卡上按钮。
                 GameAreaSection(
                     lib, port, actions, onRequest,
                     onGoBuild = { viewModel.setTarget(lib.buildsTarget) },
+                    onOpenRecord = { id -> viewModel.openBuild(id) },
+                    currentStamp = actions.payloadStamp(),
                     uiState = libUi, viewModel = libraryViewModel,
                 )
-                StartSection(uiState, viewModel, keys, actions, onRequest, onOpenSettings)
+                StartSection(uiState, viewModel, keys, actions, onRequest)
                 if (uiState.history.isNotEmpty()) History(uiState, viewModel)
             }
         }
@@ -150,25 +155,15 @@ private fun BuildsScreen(lib: LibraryState, viewModel: BuildsViewModel, libraryV
  */
 @Composable
 private fun StartSection(uiState: BuildsUiState, viewModel: BuildsViewModel, keys: String, actions: AppActions,
-                         onRequest: (PickerRequest) -> Unit, onOpenSettings: () -> Unit = {}) {
+                         onRequest: (PickerRequest) -> Unit) {
     val locale = LocalAppLocale.current
     Section(stringResource(R.string.builds_start_title)) {
         Text(stringResource(R.string.builds_start_hint), style = MaterialTheme.typography.bodyMedium)
-        // prod.keys：无 [标题ID] 标签的文件靠它识别，移植的解包也靠它（弱提示，不拦着选文件）
+        // prod.keys：无 [标题ID] 标签的文件靠它识别，解包也靠它（弱提示，不拦着选文件；
+        // 就地的选择器在目标卡上——设置页已收敛，keys 不另设界面）
         if (keys.isBlank()) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(stringResource(R.string.builds_keys_missing), style = MaterialTheme.typography.bodySmall,
-                    color = NxPalette.Building)
-                TextButton(
-                    onClick = onOpenSettings,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.heightIn(min = 30.dp),
-                ) {
-                    Text(stringResource(R.string.builds_keys_setup),
-                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                }
-            }
+            Text(stringResource(R.string.builds_keys_missing), style = MaterialTheme.typography.bodySmall,
+                color = NxPalette.Building)
         }
         // The main action: picking the file is what this page is for
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,6 +205,22 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
         if (record.legacy) Text(stringResource(R.string.builds_log_legacy), style = MaterialTheme.typography.bodySmall)
         else if (!record.logAvailable) Text(stringResource(R.string.builds_log_unavailable), style = MaterialTheme.typography.bodySmall,
             color = NxPalette.Danger)
+        // 构建记录带载荷 stamp（迭代轮）：与当前载荷比对，「管线已更新」给徽章（下面的
+        // 再次构建 = 用新管线走一遍；构建完成自动交付，通用 App 侧 revision 升级、存档保留）
+        if (record.stamp.isNotEmpty()) {
+            Text(
+                stringResource(R.string.builds_stamp_line, record.stamp.take(8)),
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
+            )
+            if (record.stamp != actions.payloadStamp() && actions.payloadStamp().isNotEmpty()) {
+                Text(
+                    stringResource(R.string.builds_pipeline_stale),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NxPalette.Building, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
         // 产物（R4）：完成卡给「安装 APK」（FileProvider 装私有 release 的 game.apk）与就位状态
         // （/sdcard/S2Arm/Games/<titleId>/，游戏 app 原地使用的入口）；上游数据包语义的安装不再出现
         if (record.phase == PortPhase.DONE && record.out.isNotEmpty()) {
@@ -222,7 +233,7 @@ private fun TaskDetail(lib: LibraryState, record: PortState.Record, viewModel: B
                 Text(stringResource(R.string.builds_log_share))
             }
         }
-        // 这里不放「运行」：产物可能已经被删了，跑之前得重新判断。游戏库那边才是跑游戏的地方
+        // 这里不放「运行」：产物可能已经被删了，跑之前得重新判断。起局在通用 App（或卡片上的「玩」）
         if (record.phase != PortPhase.DONE && lib.portOf(File(record.game)) != null)
             Hint(stringResource(R.string.builds_old_pack_still_usable))
         // 底部一行：再次构建与返回并排，一样宽。还在跑的时候没有返回——这一页只剩这一件事
@@ -249,23 +260,22 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
     val releaseDir = File(record.out).parentFile ?: return
     val state = viewModel.placement.stateFor(releaseDir)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 构建完成即自动交付（迭代轮）：手动交付步骤删——按钮仅在失败 / 重试场景可见
+        //（交付失败、通用 App 未装挂起、直写被拒回退）。None 与 Placed 不给按钮：前者是自动
+        // 交付在路上（或旧记录的交付目录已清，无东西可交付），后者是已交付的常态。
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             when (state) {
-                is com.nx.android.appstate.PlacementState.Ui.None ->
-                    QuietButton(stringResource(R.string.placement_place), onClick = {
-                        viewModel.placement.placeAsync(releaseDir, record.game)
-                    })
-                is com.nx.android.appstate.PlacementState.Ui.Placed ->
-                    // 已交付也给「重新交付」：导入文件夹受损 / 被清后的修复路（同一局幂等跳过拷贝）
-                    QuietButton(stringResource(R.string.placement_retry), onClick = {
-                        viewModel.placement.placeAsync(releaseDir, record.game)
-                    })
                 is com.nx.android.appstate.PlacementState.Ui.Failed ->
                     QuietButton(stringResource(R.string.placement_retry), onClick = {
                         viewModel.placement.placeAsync(releaseDir, record.game)
                     })
                 is com.nx.android.appstate.PlacementState.Ui.NeedsInstall ->
                     // 通用 App 装好后的重试入口（交付挂起时两件套保留在交付目录）
+                    QuietButton(stringResource(R.string.placement_retry), onClick = {
+                        viewModel.placement.placeAsync(releaseDir, record.game)
+                    })
+                is com.nx.android.appstate.PlacementState.Ui.NeedsView ->
+                    // 直写被拒的回退（ACTION_VIEW 已自动弹过一次）；没接住的话这里再试
                     QuietButton(stringResource(R.string.placement_retry), onClick = {
                         viewModel.placement.placeAsync(releaseDir, record.game)
                     })
@@ -346,7 +356,8 @@ private fun CancelConfirmDialog(onCancel: () -> Unit, onDismiss: () -> Unit) {
 
 @Composable
 private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: BuildsViewModel, keys: String, envReady: Boolean,
-                       f: File, actions: AppActions, onRequest: (PickerRequest) -> Unit) {
+                       f: File, actions: AppActions, onRequest: (PickerRequest) -> Unit,
+                       driverLabel: String? = null, onOpenDrivers: () -> Unit = {}) {
     val locale = LocalAppLocale.current
     val context = LocalContext.current
     val status = lib.statusOf(f)
@@ -407,6 +418,32 @@ private fun TargetCard(lib: LibraryState, port: BuildsUiState, viewModel: Builds
                 QuietButton(stringResource(R.string.builds_clear), onClick = { viewModel.setTarget(null) })
             }
 
+            // 驱动的只读指示（gpu-driver-select 3.5 / D7）：驱动是设备级播放期资源，不进构建输入
+            //（不触发重建、不进 resume key）；这里只显示当前全局选择，点击跳设置页的驱动选择页
+            Text(
+                stringResource(R.string.builds_driver_indicator,
+                    driverLabel ?: stringResource(R.string.gpu_driver_system)),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().clickable { onOpenDrivers() },
+            )
+
+            // 缺 keys 就地引导（迭代轮 spec：目标卡提示并就地给选择器，选完可直接构建）
+            if (keysRequired(f) && keys.isBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(R.string.builds_need_keys),
+                        color = NxPalette.Building, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuietButton(stringResource(R.string.onb_choose_prod_keys), onClick = {
+                        onRequest(PickerRequest(PickerMode.FILE, setOf("keys"), null,
+                            locale.str(R.string.onb_choose_prod_keys),
+                            onPicked = { kf -> actions.onSetKeys(kf.path) }))
+                    })
+                }
+            }
             if (!canStart) {
                 Text(
                     when {

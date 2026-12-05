@@ -52,10 +52,11 @@ class BuildSessionRepository @Inject constructor(
     }
 
     @Synchronized
-    fun create(game: String): BuildSession {
+    fun create(game: String, stamp: String = ""): BuildSession {
         if (mutableSessions.value.isEmpty()) load()
         check(mutableSessions.value.none { !it.terminal }) { "A build is already active" }
-        val s = BuildSession(UUID.randomUUID().toString(), game, PortPhase.RUNNING, "", System.currentTimeMillis())
+        val s = BuildSession(UUID.randomUUID().toString(), game, PortPhase.RUNNING, "", System.currentTimeMillis(),
+            stamp = stamp)
         require(dir(s.id).mkdirs() || dir(s.id).isDirectory) { "Cannot create build history" }
         File(dir(s.id), LOG).createNewFile()
         writeRecord(s)
@@ -174,6 +175,7 @@ class BuildSessionRepository @Inject constructor(
             o.getString("id"), o.getString("game"), PortPhase.valueOf(o.getString("phase")), o.optString("out"),
             o.getLong("startedAt"), o.optLong("seconds"),
             o.optString("stage"), o.optDouble("progress").toFloat(), o.optBoolean("legacy"), o.optBoolean("logAvailable", true),
+            o.optString("stamp"),
         )
     } catch (_: Exception) { null }
 
@@ -181,6 +183,7 @@ class BuildSessionRepository @Inject constructor(
         val o = JSONObject().put("schemaVersion", 1).put("id", s.id).put("game", s.game).put("phase", s.phase.name)
             .put("out", s.output).put("startedAt", s.startedAt).put("seconds", s.seconds).put("stage", s.stage)
             .put("progress", s.progress).put("legacy", s.legacy).put("logAvailable", s.logAvailable)
+            .put("stamp", s.stamp)
         check(atomicWrite(File(dir(s.id), RECORD), o.toString())) { "Cannot save build history" }
     }
 

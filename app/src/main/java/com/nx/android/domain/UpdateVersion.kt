@@ -60,6 +60,12 @@ object UpdateVersion {
      *  releases 页是检查更新的数据源（用户 2026-12-05 建好的发布仓） */
     const val REPO_URL = "https://github.com/zFitness/S2Arm-Builder"
 
+    /** 作者主页（portrait-three-page-shell 迭代轮：关于页名片的作者行跳这里） */
+    const val AUTHOR_URL = "https://github.com/zFitness"
+
+    /** 上游仓（S2Arm 引擎与通用 App 的家）：关于页名片的上游行跳这里 */
+    const val UPSTREAM_URL = "https://github.com/jhaizhou-ops/S2Arm"
+
     /** The release page of the fork: it redirects to the newest release's tag */
     const val RELEASES_LATEST_URL = "$REPO_URL/releases/latest"
 

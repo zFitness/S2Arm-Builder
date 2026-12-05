@@ -162,13 +162,15 @@ class LibraryState @Inject constructor(private val port: PortState,
         val out = ArrayList<BuildFact>()
         if (port.running) {
             titleIdOfGameFile(port.gameFile)?.let { tid ->
-                out += BuildFact(tid, port.gameFile, port.buildId, PortPhase.RUNNING, port.startedAt)
+                out += BuildFact(tid, port.gameFile, port.buildId, PortPhase.RUNNING, port.startedAt,
+                    stamp = "")   // 构建中的就是当前管线，徽章无从谈起
             }
         }
         for (rec in port.history) {
             val tid = titleIdOfGameFile(rec.game) ?: continue
             out += BuildFact(tid, rec.game, rec.id, rec.phase, rec.startedAt,
-                reason = if (rec.phase == PortPhase.FAILED) failureReason(rec.id) else "")
+                reason = if (rec.phase == PortPhase.FAILED) failureReason(rec.id) else "",
+                stamp = rec.stamp)
         }
         return out
     }
@@ -203,7 +205,8 @@ class LibraryState @Inject constructor(private val port: PortState,
     fun portOf(f: File): Ported? = entryOf(f)?.pack
 
     /**
-     * 删掉一个游戏：把它移出游戏库，删掉它的构建数据（数据包、工作区、半成品包）。
+     * 忘记一条构建记录：清掉 builder 这边的数据（数据包、工作区、半成品包与台账），
+     * 通用 App 里的游戏与存档不受影响（迭代轮：删除动作语义修正）。
      * 游戏源文件是玩家的，不碰。正在构建或正在运行时不动任何东西。
      *
      * 导入的游戏不一样：那个文件夹是玩家的文件，App 只是认了它 —— 移出只忘路径，文件原地不动。

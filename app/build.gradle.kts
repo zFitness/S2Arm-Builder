@@ -2,6 +2,10 @@
 //
 // The app is a shell: it unpacks the environment (the rootfs from the nixport payload, the toolchain and the
 // tool's own tree) into its files folder, and runs the porter inside it. The UI is Android's own.
+import java.net.HttpURLConnection
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     // The Compose compiler: from Kotlin 2.0 it is a plugin of its own
@@ -26,6 +30,68 @@ val jniLibsDir = rootProject.layout.projectDirectory.dir("../packaging/android-a
 // s2a-builder was signed with — an update whose signature differs is refused by Android). Upstream's
 // own keystore (~/.android/nx2android.keystore) is deliberately NOT used here: this app's identity is
 // com.s2arm.builder, and its installed base is signed with the debug key.
+
+// 内置 GPU 驱动（gpu-driver-select，拍板 D2）：StevenMXZ/Adreno-Tools-Drivers v39 的两个 zip
+// （Gen8 必带 + v27.0.0-R2 覆盖非 Gen8 Adreno；Gen8_Patched 不带）。zip 不进 git（仓库规矩：
+// 资源包不进仓库）——构建期按固定 release URL 下载到 gitignore 的 .cache/gpu-drivers/，校验
+// sha256 与字节数（release 清单钉死），再拷进生成的 assets 目录。缺缓存且离线时构建失败并
+// 说人话（给出手动放置的路径）；CI / 离线机器可预置缓存。
+val gpuDriverCache = rootProject.layout.projectDirectory.dir(".cache/gpu-drivers")
+val gpuDriverAssets = layout.buildDirectory.dir("generated/gpuDrivers")
+
+data class GpuDriverZip(val url: String, val bytes: Long, val sha256: String)
+val gpuDriverZips: Map<String, GpuDriverZip> = mapOf(
+    "Turnip_Gen8_V39.zip" to GpuDriverZip(
+        "https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/download/v39/Turnip_Gen8_V39.zip",
+        2_668_050L, "572e415c11b636ea2a4c4968c60a9b24e459302549c8ea38e814dbd07e40654d"),
+    "Turnip_v27.0.0-R2.zip" to GpuDriverZip(
+        "https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases/download/v39/Turnip_v27.0.0-R2.zip",
+        2_663_719L, "8d30be022582d0c03b1918c019540491d00439e14e9e5e1359fe0bb19004f781"),
+)
+
+fun sha256Of(f: File): String =
+    MessageDigest.getInstance("SHA-256").digest(f.readBytes())
+        .joinToString("") { "%02x".format(it) }
+
+val downloadGpuDrivers by tasks.registering {
+    val cacheDir = gpuDriverCache.asFile
+    val outDir = gpuDriverAssets.get().asFile.resolve("gpu-drivers")
+    outputs.dir(outDir)
+    doLast {
+        outDir.mkdirs(); cacheDir.mkdirs()
+        gpuDriverZips.forEach { (name, src) ->
+            fun healthy(f: File) = f.isFile && f.length() == src.bytes && sha256Of(f) == src.sha256
+            val cached = File(cacheDir, name)
+            if (!healthy(cached)) {
+                if (cached.exists()) cached.delete()
+                val tmp = File(cacheDir, "$name.part")
+                try {
+                    val conn = URI.create(src.url).toURL().openConnection() as HttpURLConnection
+                    conn.connectTimeout = 15000
+                    conn.readTimeout = 120000
+                    conn.instanceFollowRedirects = true
+                    conn.inputStream.use { input ->
+                        tmp.outputStream().use { input.copyTo(it) }
+                    }
+                } catch (e: Exception) {
+                    throw GradleException(
+                        "内置 GPU 驱动（$name）下载失败：${e.message}\n" +
+                        "它要打进 APK 的 assets（选择页的「内置驱动」）。联网重跑一次即可；\n" +
+                        "或手动下载 ${src.url}\n" +
+                        "放到 ${File(cacheDir, name)}（校验：sha256=${src.sha256}，${src.bytes} 字节）。")
+                }
+                check(healthy(tmp)) { "$name 下载的内容与 v39 release 对不上（sha256 / 大小不符），删掉 $tmp 重跑" }
+                if (!tmp.renameTo(cached)) throw GradleException("无法把 $tmp 移到 $cached")
+            }
+            val out = File(outDir, name)
+            if (!healthy(out)) {
+                out.parentFile.mkdirs()
+                cached.copyTo(out, overwrite = true)
+            }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(downloadGpuDrivers) }
 
 // The overlay's pixel font (the pause menu and the frame-rate counter draw with it): an app asset,
 // not payload. A -PnoPayload quick build needs it just the same - without it the overlay falls back
@@ -58,8 +124,10 @@ android {
         targetSdk = 28
         // The version the release's tag carries, without the "v": v0.3.0-alpha02 -> 0.3.0-alpha02. The update
         // check compares the two, so the app can tell which release is newer than the one running.
-        versionCode = 28
-        versionName = "0.4.1-alpha06"
+        // gpu-driver-select 收尾（release-channels design「版本方案」）：builder 定版跟随载荷 v0.7.0，
+        // 0.4.1-alpha06（上游搬运时代的版本线）到此为止。
+        versionCode = 29
+        versionName = "0.7.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -79,6 +147,9 @@ android {
             if (jniLibsDir.asFile.exists()) {
                 jniLibs.srcDir(jniLibsDir.asFile.absolutePath)
             }
+            // 内置 GPU 驱动的 zip（downloadGpuDrivers 产出，见文件头）：assets/gpu-drivers/<zip>，
+            // 选择页一键安装时从 assets 解包（无网也能装）
+            assets.srcDir(gpuDriverAssets.get().asFile.absolutePath)
         }
     }
 
@@ -102,6 +173,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // gpu-driver-select：UserService 的 AIDL（IDriverFileOps）要生成 stub
+        aidl = true
     }
 
     buildTypes {
@@ -154,6 +227,12 @@ android {
         // platform's Conscrypt does not export: the app pairs with itself to switch off Android's
         // child-process limit (data/PhantomFix.kt)
         implementation("org.conscrypt:conscrypt-android:2.7.0")
+        // GPU 驱动写入通道（gpu-driver-select）：Shizuku UserService 以 shell uid 跑本 app 自己的
+        // AIDL 文件操作，写通用 App（org.s2arm.android）的 Android/data 外部目录。provider 负责
+        // 自动初始化（manifest 里 ShizukuProvider）；Sui（root 玩家的 Magisk 模块）由 api 里的
+        // rikka.sui.Sui 支持装了即用。两件都在 Maven Central，无需新增仓库。
+        implementation("dev.rikka.shizuku:api:13.1.5")
+        implementation("dev.rikka.shizuku:provider:13.1.5")
         testImplementation("junit:junit:4.13.2")
         testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
         // the porter's progress events and the data pack's manifest are JSON: the JVM tests parse them with

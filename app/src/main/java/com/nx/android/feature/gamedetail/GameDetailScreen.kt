@@ -98,7 +98,6 @@ import com.nx.android.agent.ui.AgentEntry
 import com.nx.android.app.GameShortcuts
 import com.nx.android.appstate.LibraryState
 import com.nx.android.appstate.PortState
-import com.nx.android.domain.drivers.Driver
 import com.nx.android.data.GameIcon
 import com.nx.android.data.GameLog
 import com.nx.android.ExportService
@@ -131,6 +130,7 @@ import com.nx.android.app.AppActions
 import com.nx.android.core.ui.LocalAppLocale
 import com.nx.android.core.ui.components.CapsuleButton
 import com.nx.android.core.ui.components.Hint
+import com.nx.android.core.ui.components.InfoRow
 import com.nx.android.feature.filepicker.PickerMode
 import com.nx.android.feature.filepicker.PickerRequest
 import com.nx.android.core.ui.components.PickRow
@@ -253,32 +253,34 @@ private fun apkFailureText(failure: String?): String {
  */
 @Composable
 fun GameDetailRoute(lib: LibraryState, port: PortState,
-                    e: GameEntry, installedDrivers: List<Driver>, actions: AppActions, onGoBuilds: () -> Unit,
+                    e: GameEntry, actions: AppActions, onGoBuilds: () -> Unit,
                     onRequest: (PickerRequest) -> Unit, onClose: () -> Unit, navActive: Boolean = false,
-                    onOpenAgent: () -> Unit = {}, agentVisible: Boolean = true) {
+                    onOpenAgent: () -> Unit = {}, agentVisible: Boolean = true,
+                    onOpenDrivers: () -> Unit = {}) {
     val viewModel: GameDetailViewModel = hiltViewModel(key = "game-detail-${e.key}")
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(e.titleId, e.pack?.pack) { viewModel.open(e.titleId, e.pack?.pack) }
     DisposableEffect(viewModel, e.titleId) {
         onDispose { viewModel.close(e.titleId) }
     }
-    GameDetailScreen(lib, port, e, installedDrivers, viewModel.saveRepository, viewModel.saveIo,
+    GameDetailScreen(lib, port, e, viewModel.saveRepository, viewModel.saveIo,
         viewModel.exportService, viewModel.exportState, viewModel.apkMetaStore,
-        uiState, viewModel::selectLanguage, viewModel::selectDriver, viewModel::selectReplay,
+        uiState, viewModel::selectLanguage, viewModel::selectReplay,
         viewModel::selectFpsTarget, viewModel::selectMenuButton, viewModel::selectMovieFast,
         viewModel::selectExternalDisplay,
         viewModel::selectMod, viewModel::importMod, viewModel::deleteMod,
         actions, onGoBuilds, onRequest, onClose,
-        navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible)
+        navActive = navActive, onOpenAgent = onOpenAgent, agentVisible = agentVisible,
+        onOpenDrivers = onOpenDrivers)
 }
 
 @Composable
 private fun GameDetailScreen(lib: LibraryState, port: PortState,
-                        e: GameEntry, installedDrivers: List<Driver>, saveRepository: SaveRepository,
+                        e: GameEntry, saveRepository: SaveRepository,
                         saveIo: SaveIo, exportService: GameApkExportService, exportState: ExportState,
                         apkMetaStore: com.nx.android.domain.ApkMetaStore,
                         detailState: GameDetailUiState,
-                        onSelectLanguage: (String?) -> Unit, onSelectDriver: (String?) -> Unit,
+                        onSelectLanguage: (String?) -> Unit,
                         onSelectReplay: (EnvSwitchChoice) -> Unit,
                         onSelectFpsTarget: (Int) -> Unit,
                         onSelectMenuButton: (EnvSwitchChoice) -> Unit,
@@ -289,7 +291,7 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                         actions: AppActions, onGoBuilds: () -> Unit,
                         onRequest: (PickerRequest) -> Unit, onClose: () -> Unit,
                         navActive: Boolean = false, onOpenAgent: () -> Unit = {},
-                        agentVisible: Boolean = true) {
+                        agentVisible: Boolean = true, onOpenDrivers: () -> Unit = {}) {
     val locale = LocalAppLocale.current
     val status = lib.statusOf(e)
     // Title ID：游戏的身份（还没构建过的还没有）
@@ -947,11 +949,12 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                         }
                         DetailTab.RUN -> {
                             if (status == GameStatus.DONE && ported != null) {
-                                RunOptions(installedDrivers, detailState.runOptions, detailState.runOptionsFailure,
+                                RunOptions(detailState.runOptions, detailState.runOptionsFailure,
                                     detailState.fpsTarget,
-                                    onSelectLanguage, onSelectDriver, onSelectFpsTarget, onSelectReplay,
+                                    onSelectLanguage, onSelectFpsTarget, onSelectReplay,
                                     onSelectMenuButton, onSelectMovieFast,
-                                    detailState.runOptions?.externalDisplay ?: false, onSelectExternalDisplay)
+                                    detailState.runOptions?.externalDisplay ?: false, onSelectExternalDisplay,
+                                    onOpenDrivers)
                             } else {
                                 Hint(locale.str(R.string.lib_run_options_unavailable), size = 11.sp)
                             }
@@ -1254,12 +1257,12 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                             GameApkExport.sizeText(plan.packBytes), GameApkExport.sizeText(plan.romfsBytes))
                     },
                     style = MaterialTheme.typography.bodyMedium)
-                // 抽屉里选的语言与驱动原样带上（就写在数据包的 env 里）
+                // 抽屉里选的语言原样带上（就写在数据包的 env 里）；驱动随 gpu-driver-select 全局化，
+                // 不再按款带上
                 detailState.runOptions?.let { opt ->
                     val lang = opt.language ?: ""
-                    val drv = opt.driver?.substringAfterLast('/') ?: ""
-                    if (lang.isNotEmpty() || drv.isNotEmpty()) {
-                        Text(locale.str(R.string.lib_apk_export_carries, lang, drv),
+                    if (lang.isNotEmpty()) {
+                        Text(locale.str(R.string.lib_apk_export_carries, lang),
                              style = MaterialTheme.typography.bodySmall,
                              color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -1433,24 +1436,23 @@ private fun removeBlockedText(outcome: GameCleanup.Outcome): Int = when (outcome
 }
 
 /**
- * 运行前配置（数据包的 env.txt，下次运行生效）：游戏语言与 Vulkan 驱动，选项来自包内的清单文件。
- * 驱动有两个来源：数据包自己带的（写在 drivers.txt 里，宿主在自己旁边找它）和玩家装在 App 里的
- * （在 App 的私有目录里，按绝对路径写进 env.txt）。
+ * 运行前配置（数据包的 env.txt，下次运行生效）：游戏语言与几个启动开关，选项来自包内的清单文件。
+ * gpu-driver-select 3.6：按款驱动的 PickRow 已死（通用 App 不读数据包 env.txt）——驱动是设备级的
+ * 全局选择（selected.txt），这里只放一行只读指示，点击跳设置页的驱动选择。
  */
 @Composable
 private fun RunOptions(
-    installed: List<Driver>,
     options: RunOptionsSnapshot?,
     failure: Throwable?,
     fpsTarget: Int,
     onSelectLanguage: (String?) -> Unit,
-    onSelectDriver: (String?) -> Unit,
     onSelectFpsTarget: (Int) -> Unit,
     onSelectReplay: (EnvSwitchChoice) -> Unit,
     onSelectMenuButton: (EnvSwitchChoice) -> Unit,
     onSelectMovieFast: (EnvSwitchChoice) -> Unit,
     externalDisplay: Boolean,
     onSelectExternalDisplay: (Boolean) -> Unit,
+    onOpenDrivers: () -> Unit,
 ) {
     val systemDriver = stringResource(R.string.driver_system_default)
     val follow = stringResource(R.string.lib_replay_follow)
@@ -1472,13 +1474,12 @@ private fun RunOptions(
     if (options != null) {
         PickRow(stringResource(R.string.lib_section_language), options.languages, options.language,
             onSelect = onSelectLanguage, fallback = systemDriver)
-        PickRow(stringResource(R.string.driver_section),
-            options.driverChoices(installed.map { it.library.absolutePath to it.label })
-                .map { (value, name) -> value to (name ?: systemDriver) }, options.driver,
-            // the device's own driver is an empty value, not the absence of the row: the app keeps that choice
-            // (an absent row is where the default driver goes)
-            onSelect = { value -> onSelectDriver(value) }, fallback = systemDriver,
-            hint = stringResource(R.string.driver_pick_hint))
+        // 全局驱动的只读指示（构建卡同口径）：不提供第二处可写入口
+        InfoRow(
+            title = stringResource(R.string.driver_section),
+            value = stringResource(R.string.gpu_driver_global_hint),
+            onClick = onOpenDrivers,
+        )
         // 帧率限制：写数据包 settings.txt 的 fps_target=，下次启动生效。只有部分游戏支持（描述里说明）
         PickRow(stringResource(R.string.lib_fps_target),
             listOf("0" to stringResource(R.string.lib_fps_target_game), "60" to "60", "30" to "30"),

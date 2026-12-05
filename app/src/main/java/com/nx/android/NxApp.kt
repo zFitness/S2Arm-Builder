@@ -21,6 +21,11 @@ class NxApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppProcess.markStarted()
-        if (isMainProcess) AdbPairing.attach(this, locale)
+        if (isMainProcess) {
+            AdbPairing.attach(this, locale)
+            // GPU 驱动写入通道（gpu-driver-select D4）：Sui 是 root 玩家的 Magisk 模块——装了即
+            // 免启动，init 一次让 Shizuku 的 binder 从 Sui 来；没装时 init 返回 false，无副作用
+            rikka.sui.Sui.init(packageName)
+        }
     }
 }

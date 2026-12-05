@@ -2,7 +2,6 @@ package com.nx.android.core.ui
 
 import com.nx.android.R
 import com.nx.android.data.AppLocale
-import com.nx.android.data.drivers.Drivers
 import com.nx.android.data.SaveBackup
 import com.nx.android.domain.saves.SaveOperationException
 
@@ -18,11 +17,8 @@ fun failureText(locale: AppLocale, e: Throwable): String = when (e) {
         SaveOperationException.Reason.NO_SAVES -> locale.str(R.string.lib_no_saves)
         else -> locale.str(R.string.common_error_unknown_reason)
     }
-    is Drivers.Refused -> when (e.refusal) {
-        Drivers.Refusal.NO_DRIVER -> locale.str(R.string.driver_refused_no_driver)
-        Drivers.Refusal.NO_LIBRARY -> locale.str(R.string.driver_refused_no_library)
-        Drivers.Refusal.NOT_A_DRIVER -> locale.str(R.string.driver_refused_not_a_driver)
-    }
+    // gpu-driver-select 简化拍板：驱动导入（Refusal 码与其 zip 校验）整块删除，失败话术走
+    // 通道层的 IOException 原文
     is SaveBackup.Refused -> when (e.refusal) {
         SaveBackup.Refusal.TOO_MANY_ENTRIES -> locale.str(R.string.save_pkg_too_many)
         SaveBackup.Refusal.BAD_PATH -> locale.str(R.string.save_pkg_bad_path, e.entry ?: "")
