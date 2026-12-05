@@ -316,18 +316,22 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
     val state = viewModel.placement.stateFor(releaseDir)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            QuietButton(stringResource(R.string.lib_install_apk), onClick = { actions.onInstallApk(File(record.out)) })
             when (state) {
                 is com.nx.android.appstate.PlacementState.Ui.None ->
                     QuietButton(stringResource(R.string.placement_place), onClick = {
                         viewModel.placement.placeAsync(releaseDir, record.game)
                     })
                 is com.nx.android.appstate.PlacementState.Ui.Placed ->
-                    // 已就位也给「重新就位」：Games 目录受损 / 被删后的修复路（同一份内容幂等跳过拷贝）
+                    // 已交付也给「重新交付」：导入文件夹受损 / 被清后的修复路（同一局幂等跳过拷贝）
                     QuietButton(stringResource(R.string.placement_retry), onClick = {
                         viewModel.placement.placeAsync(releaseDir, record.game)
                     })
                 is com.nx.android.appstate.PlacementState.Ui.Failed ->
+                    QuietButton(stringResource(R.string.placement_retry), onClick = {
+                        viewModel.placement.placeAsync(releaseDir, record.game)
+                    })
+                is com.nx.android.appstate.PlacementState.Ui.NeedsInstall ->
+                    // 通用 App 装好后的重试入口（交付挂起时两件套保留在交付目录）
                     QuietButton(stringResource(R.string.placement_retry), onClick = {
                         viewModel.placement.placeAsync(releaseDir, record.game)
                     })
@@ -343,9 +347,13 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
                 Hint(stringResource(R.string.placement_placing, state.done / 1_000_000, state.total / 1_000_000))
             }
             is com.nx.android.appstate.PlacementState.Ui.Placed -> {
-                Hint(stringResource(R.string.placement_placed, state.game.path))
+                Hint(stringResource(R.string.placement_placed, state.game.s2armPath))
                 Hint(stringResource(R.string.placement_guide))
             }
+            is com.nx.android.appstate.PlacementState.Ui.NeedsView ->
+                Hint(stringResource(R.string.placement_fallback_view, state.reason))
+            is com.nx.android.appstate.PlacementState.Ui.NeedsInstall ->
+                Hint(stringResource(R.string.placement_needs_install))
             is com.nx.android.appstate.PlacementState.Ui.Failed ->
                 Text(stringResource(R.string.placement_failed, state.reason),
                     style = MaterialTheme.typography.bodySmall, color = NxPalette.Danger)
@@ -361,7 +369,7 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
                 is com.nx.android.appstate.BuildToPlayCoordinator.Ui.AwaitingUser ->
                     Hint(stringResource(R.string.autoinstall_awaiting, chain.reason))
                 is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Done ->
-                    Hint(stringResource(R.string.autoinstall_done, chain.pkg, chain.millis / 1000f))
+                    Hint(stringResource(R.string.autoinstall_done, chain.millis / 1000f))
                 is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Present ->
                     Hint(stringResource(R.string.autoinstall_present, chain.pkg))
                 is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Failed -> {
@@ -372,9 +380,6 @@ private fun PlacementSection(lib: LibraryState, record: PortState.Record, viewMo
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         QuietButton(stringResource(R.string.autoinstall_retry), onClick = {
                             viewModel.autoInstall.retry(placedGame)
-                        })
-                        QuietButton(stringResource(R.string.lib_install_apk), onClick = {
-                            actions.onInstallApk(placedGame.installSource() ?: File(placedGame.apkPath))
                         })
                     }
                 }

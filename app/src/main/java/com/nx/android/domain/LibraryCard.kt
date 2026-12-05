@@ -3,11 +3,14 @@ package com.nx.android.domain
 import com.nx.android.domain.porting.PortPhase
 
 /**
- * 卡片墙（library-emulator-ui）的五态模型：每张卡处于五态之一，失败态挂在最近一局失败的构建上。
+ * 卡片墙的态模型（swap-delivery-to-two-piece）：每张卡处于其中之一，失败态挂在最近一局失败的构建上。
  *
- * 状态由设备事实联合推导（/sdcard/S2Arm/Games 扫描 × PackageManager 包列表 × 构建会话），
- * 不从 builder 本地记录猜——本地台账（PlacedGamesStore）只补元数据（名字 / release 路径 / 源文件），
- * 目录在不在、包在不在，都以设备扫描为准。
+ * 「已安装」态删除：装机 = 通用 App（一次）+ 两件套交付（每款），导入与安装结果以通用 App 库页
+ * 为准，builder 不再维护每款游戏的已安装态（inplace-install spec）。包名派生规则随之删除
+ *（game-launch spec REMOVED）：起局统一拉固定包名 org.s2arm.android。
+ *
+ * 状态由设备事实联合推导（交付目录扫描 × 导入文件夹核对 × 构建会话），不从 builder 本地记录
+ * 猜——本地台账（PlacedGamesStore）只补元数据（名字 / 源文件），文件在不在以设备扫描为准。
  */
 enum class CardState {
     /** 未构建：可发起构建（有工作区 / 源文件记忆，或最近一局被取消 / 打断） */
@@ -16,27 +19,15 @@ enum class CardState {
     /** 构建中：一局构建正在跑（阶段 / 进度 / 取消上卡片，数据流是 R3 的 --events） */
     BUILDING,
 
-    /** 已就位：产物三件套在 Games/<titleId>/，游戏 app 未装（点卡 = 安装引导） */
-    PLACED,
+    /** 已构建：两件套产出在交付目录，还没写进通用 App 的导入文件夹（点卡 = 交付） */
+    BUILT,
 
-    /** 已安装：游戏 app 在机上，产物未就位（包在理论上就能玩——点卡用包名直接拉起） */
-    INSTALLED,
-
-    /** 可玩：产物就位 + 游戏 app 已装（点卡直接起局，R5 的拉起链路） */
-    PLAYABLE,
+    /** 已交付：两件套成对写进导入文件夹（导入结果以通用 App 库页为准，builder 不再跟） */
+    DELIVERED,
 
     /** 失败：最近一局构建失败（原因与重试入口上卡片） */
     FAILED,
 }
-
-/** PackageManager 侧的事实：一个已装的 org.s2arm.game.* 包（标题 / 版本 / 装机时间都来自系统） */
-data class InstalledGame(
-    val titleId: String,
-    val packageName: String,
-    val label: String,
-    val versionName: String = "",
-    val lastUpdateTime: Long = 0,
-)
 
 /**
  * 构建会话侧的事实（内存态，作显示增强不作事实源）：在跑的那局，或最近一局的终态。
@@ -51,13 +42,12 @@ data class BuildFact(
     val reason: String = "",
 )
 
-/** 卡片墙的一张卡：一个游戏（titleId）+ 它的五态与各来源的事实 */
+/** 卡片墙的一张卡：一个游戏（titleId）+ 它的态与各来源的事实 */
 data class LibraryCard(
     val titleId: String,
     val name: String,
     val state: CardState,
-    val placed: PlacedGame? = null,       // 已就位事实（PLACED / PLAYABLE 有）
-    val installed: InstalledGame? = null, // 已安装事实（INSTALLED / PLAYABLE 有）
+    val placed: PlacedGame? = null,       // 已构建 / 已交付的事实（BUILT / DELIVERED 有；DELIVERED 的两件套在导入文件夹）
     val build: BuildFact? = null,         // BUILDING = 在跑的那局；FAILED = 失败的那局
     val entry: GameEntry? = null,         // 上游库卡（详情页 / 构建入口用；仅装机而来的卡没有）
     val sourcePath: String? = null,       // 再构建带的源文件（entry 的记忆，或失败那局的源）
@@ -67,70 +57,62 @@ data class LibraryCard(
     val key: String get() = titleId
 }
 
-/** 五态推导：纯规则（不碰 Android，JVM 上跑测试） */
+/** 态推导：纯规则（不碰 Android，JVM 上跑测试） */
 object LibraryBoard {
 
-    /** 游戏 app 包名 → titleId（S2Arm BootContract.packageTitle 同款口径：org.s2arm.game.t<titleId>(.w2)?） */
-    private val GAME_PACKAGE = Regex("^org\\.s2arm\\.game\\.t([0-9a-fA-F]{16})(\\.w2)?$")
-
-    fun titleIdOfPackage(packageName: String): String? =
-        GAME_PACKAGE.matchEntire(packageName)?.groupValues?.get(1)?.uppercase()
-
     /**
-     * 联合推导：上游库卡（工作区 / 源文件记忆）× 设备扫描（Games 目录三件套）× PackageManager
-     * 包列表 × 构建会话。一个 titleId 一张卡。
+     * 联合推导：上游库卡（工作区 / 源文件记忆）× 交付目录扫描（两件套产出）× 导入文件夹核对
+     * （成对落定）× 构建会话。一个 titleId 一张卡。
      *
-     * 状态优先级：构建中（活的）> 可玩（就位 + 已装）> 已安装 > 已就位 > 失败（最近一局 FAILED）>
-     * 未构建。最近一局是 DONE 而设备上什么都没有的（装完又卸、就位又删）不留卡——库页不说假话；
-     * 取消 / 打断留「未构建」卡（玩家刚动过它，源文件记忆还在，重试一键可达）。
+     * 状态优先级：构建中（活的）> 已交付（两件套在导入文件夹）> 已构建（两件套在交付目录）>
+     * 失败（最近一局 FAILED）> 未构建。最近一局是 DONE 而设备上什么都没有的（交付目录被清、
+     * 导入文件夹的件被通用 App 导入后删净）不留卡——库页不说假话；取消 / 打断留「未构建」卡
+     * （玩家刚动过它，源文件记忆还在，重试一键可达）。
      */
     fun derive(
         entries: List<GameEntry>,
-        placed: Map<String, PlacedGame>,
-        installed: List<InstalledGame>,
+        built: Map<String, PlacedGame>,
+        delivered: Map<String, PlacedGame>,
         builds: List<BuildFact>,
     ): List<LibraryCard> {
         val titleIds = LinkedHashSet<String>()
         entries.forEach { titleIds += it.titleId }
-        titleIds += placed.keys
-        installed.forEach { titleIds += it.titleId }
+        titleIds += built.keys
+        titleIds += delivered.keys
         builds.forEach { titleIds += it.titleId }
 
-        val installedByTitle = installed.groupBy { it.titleId }
         val cards = ArrayList<LibraryCard>()
         for (tid in titleIds) {
             val entry = entries.firstOrNull { it.titleId == tid }
-            val p = placed[tid]
-            val inst = installedByTitle[tid]?.maxByOrNull { it.lastUpdateTime }
+            val builtEntry = built[tid]
+            val deliveredEntry = delivered[tid]
             val tidBuilds = builds.filter { it.titleId == tid }
             val running = tidBuilds.firstOrNull { it.phase == PortPhase.RUNNING }
             val latest = tidBuilds.maxByOrNull { it.startedAt }
             val state = when {
                 running != null -> CardState.BUILDING
-                p != null && inst != null -> CardState.PLAYABLE
-                inst != null -> CardState.INSTALLED
-                p != null -> CardState.PLACED
+                deliveredEntry != null -> CardState.DELIVERED
+                builtEntry != null -> CardState.BUILT
                 latest?.phase == PortPhase.FAILED -> CardState.FAILED
                 else -> CardState.NOT_BUILT
             }
-            // 没卡的情形：设备上什么都没有，最近一局也不是失败 / 取消（DONE 的成功局去了装机 / 就位，
-            // 或已经不在——构建历史是构建页的事，库页不留空壳卡）
+            // 没卡的情形：设备上什么都没有，最近一局也不是失败 / 取消（DONE 的成功局已交付，
+            // 通用 App 导入完把源也清了——构建历史是构建页的事，库页不留空壳卡）
             if (state == CardState.NOT_BUILT && entry == null &&
                 (latest == null || latest.phase == PortPhase.DONE)) continue
-            val name = inst?.label?.takeIf { it.isNotBlank() }
-                ?: p?.name?.takeIf { it.isNotBlank() }
+            val name = (deliveredEntry ?: builtEntry)?.name?.takeIf { it.isNotBlank() && it != tid }
                 ?: entry?.label
                 ?: tid
+            val placed = deliveredEntry ?: builtEntry
             cards += LibraryCard(
                 titleId = tid,
                 name = name,
                 state = state,
-                placed = p,
-                installed = inst,
+                placed = placed,
                 build = running ?: latest?.takeIf { state == CardState.FAILED },
                 entry = entry,
                 sourcePath = entry?.sourcePath ?: latest?.game,
-                lastBuildAt = maxOf(latest?.startedAt ?: 0, p?.placedAt ?: 0),
+                lastBuildAt = maxOf(latest?.startedAt ?: 0, placed?.placedAt ?: 0),
             )
         }
         return cards.sortedBy { it.name.lowercase() }

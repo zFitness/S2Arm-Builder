@@ -1,15 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The paths the save packages are shared from: the download folder's nx2android/ (where the panel writes
      them) and the app's own external files folder (the fallback when the download folder cannot be written).
-     The log bundles (the zips) are shared out of the cache. The built game APKs are installed from the
-     private build output (R3 起 release 在 app 私有 ext4：files/build/out/android-releases/<uuid>/game.apk). -->
+     The log bundles (the zips) are shared out of the cache. The signed universal app and the delivered
+     two-piece sets are shared from the app's private build output (files/build/out/：delivery/ 两件套、
+     tool/s2a/Binaries/Android/engine/ 通用 App——组载荷期固定 debug keystore 签名）。 -->
 <paths>
     <cache-path name="build-logs" path="shared-build-logs/" />
     <cache-path name="log-bundles" path="shared-logs/" />
     <external-path name="downloads" path="Download/nx2android/" />
     <external-files-path name="external-files" path="nx2android/" />
-    <files-path name="build-releases" path="build/out/android-releases/" />
-    <!-- 装机引导（R5）：已就位的 game.apk 兄弟文件（/sdcard/S2Arm/Games/<titleId>/game.apk）
-         也经 FileProvider 递给系统安装器——私有 release 被清时它还在 -->
-    <external-path name="placed-games" path="S2Arm/Games/" />
+    <files-path name="build-releases" path="build/out/" />
+    <files-path name="engine" path="tool/s2a/Binaries/Android/engine/" />
 </paths>

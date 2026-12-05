@@ -75,7 +75,62 @@ class PortRunner(
             sharedFont = sharedFont, firmware = firmware, mtReplay = mtReplay, lowMem = lowMem,
             buildCore = buildCore,
         )
-        return start(args, { onEnd() }, events = events, prepare = { prepareInput(p, source, key, events) })
+        // 一键出包自己的 result 事件（program / pack 键）从日志行里接走：它是两件套组装桥的输入
+        var oneClickProgram = ""
+        var oneClickPack = ""
+        val sink: (String) -> Unit = { line ->
+            if (line.trim().startsWith("{")) runCatching {
+                val o = org.json.JSONObject(line.trim())
+                if (o.optString("ev") == "result" && o.optString("program").isNotEmpty()) {
+                    oneClickProgram = o.optString("program")
+                    oneClickPack = o.optString("pack")
+                }
+            }.let {}
+            onLine(line)
+        }
+        return start(args, { code -> afterOneClick(p, code, oneClickProgram, oneClickPack, gameFile, sink, onEnd) },
+            events = events, prepare = { prepareInput(p, source, key, events) }, onLine = sink)
+    }
+
+    /**
+     * 一键出包结束后的第二棒（swap-delivery-to-two-piece）：跑载荷里的两件套组装桥
+     * （tools/two_piece.py → 上游 adapter.deliver），把 program/pack 打成 .s2arm + .img。
+     * 桥的终态 result 事件（{target, s2arm, img, …}）原样进状态机；桥失败不伪造成功——
+     * 终态产物缺失，finish() 如实报 FAILED，原因在日志（人话，不静默）。
+     */
+    private fun afterOneClick(p: AppPaths, code: Int, program: String, pack: String,
+                              gameFile: String, sink: (String) -> Unit, onEnd: () -> Unit) {
+        if (cancelled || code != 0) { onEnd(); return }
+        if (program.isEmpty() || pack.isEmpty()) {
+            sink("[RED] 一键出包没报 program/pack 交付（两件套组装没有输入）")
+            onEnd(); return
+        }
+        val args = listOf(p.python.absolutePath, File(p.tool, "tools/two_piece.py").absolutePath,
+            "--tool", File(p.tool, "s2a").absolutePath,
+            "--program", program, "--pack", pack,
+            "--engine", File(p.tool, "s2a/Binaries/Android/engine").absolutePath,
+            "--out", p.deliveryDir.absolutePath,
+            "--name", File(gameFile).nameWithoutExtension)
+        var lastLine = ""
+        try {
+            val driver = guestLauncher.guest(args)
+            proc = driver
+            driver.inputStream.bufferedReader().forEachLine { line ->
+                lastLine = line
+                if (PortEvents.parse(line)?.isTerminalResult == true) sink(line)
+                else if (line.isNotBlank()) sink("  · $line")
+            }
+            val rc = runCatching { driver.waitFor() }.getOrDefault(-1)
+            if (!cancelled && rc != 0) sink("[RED] 两件套组装失败（退出码 $rc）：${lastLine.take(300)}")
+            if (!cancelled && rc == 0 && PortEvents.parse(lastLine)?.isTerminalResult != true) {
+                sink("[RED] 两件套组装没报终态（退出码 0 但没有 result 行）：${lastLine.take(300)}")
+            }
+        } catch (e: Exception) {
+            sink("[RED] 两件套组装起不来：${e.message}")
+        } finally {
+            proc = null
+        }
+        onEnd()
     }
 
     companion object {
@@ -123,8 +178,10 @@ if kp:
 row("prod.keys", ok, detail, required=False)
 
 eng = os.environ.get("S2A_ANDROID_ENGINE", "")
-apk = os.path.join(eng, "engine.apk") if eng else ""
-row("S2Arm engine", bool(apk) and os.path.isfile(apk), eng if eng else "not set")
+apk = os.path.join(eng, "universal-unsigned.apk") if eng else ""
+identity = os.path.join(eng, "identity.json") if eng else ""
+ok = bool(apk) and os.path.isfile(apk) and os.path.isfile(identity)
+row("S2Arm engine", ok, eng if eng else "not set")
 
 print(json.dumps(rows))
 sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
@@ -171,10 +228,10 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
     /**
      * The workspace ready for the one-click packaging: the game file linked into the staging folder (the
      * guest reads the card through the link, nothing is copied), and — when the input key is not the last
-     * build's — the workspace wiped so the new input starts from scratch. Finished releases
-     * (android-releases/) are never wiped: the packaging hard-links their read-only files into the next
-     * release, and registering them is the library's own step. The key is written last: a build cut short
-     * before the packaging started is wiped again, not resumed on a half-staged input.
+     * build's — the workspace wiped so the new input starts from scratch. Delivered two-piece sets
+     * (delivery/) are never wiped: they are the artifacts a failed delivery retries from. The key is
+     * written last: a build cut short before the packaging started is wiped again, not resumed on a
+     * half-staged input.
      */
     private fun prepareInput(p: AppPaths, source: File, key: String, events: File) {
         val keyFile = File(p.build, "input.key")
@@ -183,7 +240,7 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
             onLine(s(R.string.runner_resume))
         } else {
             onLine(s(R.string.runner_fresh_workspace))
-            p.buildOut.listFiles()?.forEach { if (it.name != "android-releases") deleteTree(it) }
+            p.buildOut.listFiles()?.forEach { if (it.name != "delivery") deleteTree(it) }
             p.buildSrc.listFiles()?.forEach { deleteTree(it) }
         }
         p.buildSrc.mkdirs(); p.buildOut.mkdirs()
@@ -257,9 +314,11 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
      * always in before the state settles.
      */
     private fun start(args: List<String>, onEnd: (Int) -> Unit, extra: Map<String, String> = emptyMap(),
-                      events: File? = null, prepare: (() -> Unit)? = null): Thread {
+                      events: File? = null, prepare: (() -> Unit)? = null,
+                      onLine: (String) -> Unit = this.onLine): Thread {
         val t = Thread {
             var code = -1
+            val sink = onLine
             var tailer: Thread? = null
             val tailStop = AtomicBoolean(false)
             try {
@@ -272,19 +331,19 @@ sys.exit(0 if all(r["ok"] or not r["required"] for r in rows) else 1)
                     p.destroyForcibly()
                     return@Thread
                 }
-                if (events != null) tailer = tailEvents(events, tailStop, onLine)
+                if (events != null) tailer = tailEvents(events, tailStop, sink)
                 var lastError = ""
                 p.inputStream.bufferedReader().forEachLine { line ->
                     if (line.contains("🔴")) lastError = line   // the packaging's die() marker
-                    onLine(line)
+                    sink(line)
                 }
                 code = runCatching { p.waitFor() }.getOrDefault(-1)
                 // The failure is not silent: the packaging's own error line is repeated as the last word,
                 // so the build page's log tail says why it stopped, not only that it stopped.
-                if (code != 0) onLine(if (lastError.isNotEmpty()) "[RED] $lastError" else exitLine(code))
+                if (code != 0) sink(if (lastError.isNotEmpty()) "[RED] $lastError" else exitLine(code))
                 statusFile?.let { writeStatus(it, code) }
             } catch (e: Exception) {
-                onLine("[RED] ${e.message}")
+                sink("[RED] ${e.message}")
             } finally {
                 tailStop.set(true)
                 try { tailer?.join(3000) } catch (e: InterruptedException) { }

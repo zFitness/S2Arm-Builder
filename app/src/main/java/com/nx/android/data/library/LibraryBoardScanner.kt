@@ -1,15 +1,13 @@
 package com.nx.android.data.library
 
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import com.nx.android.core.storage.AppPaths
-import com.nx.android.data.GameIcon
+import com.nx.android.data.GameAppLauncher
+import com.nx.android.data.InPlacePlacement
 import com.nx.android.data.PlacedGamesStore
-import com.nx.android.domain.InPlaceLayout
-import com.nx.android.domain.InstalledGame
 import com.nx.android.domain.LibraryBoard
 import com.nx.android.domain.LibraryCard
 import com.nx.android.domain.PlacedGame
@@ -19,108 +17,69 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * 卡片墙的设备事实扫描（library-emulator-ui）：单一事实源在设备——
- * 扫 /sdcard/S2Arm/Games/<titleId>（三件套齐 = 已就位）× PackageManager 的 org.s2arm.game.* 包列表
- *（= 已安装）。builder 本地只存偏好；就位台账（PlacedGamesStore）在这里只补元数据
- *（名字 / release 路径 / 源文件），目录在不在以设备扫描为准。
+ * 卡片墙的设备事实扫描（swap-delivery-to-two-piece）：单一事实源在设备——
+ * 交付目录（buildOut/delivery/）的组装桥回执 = 已构建；通用 App 导入文件夹
+ * （Android/media/org.s2arm.android/放这里导入/）的成对两件套 = 已交付。builder 本地只存偏好；
+ * 交付台账（PlacedGamesStore）在这里只补元数据（名字 / 源文件），文件在不在以设备扫描为准。
+ * 「已安装」扫描删除：装机 = 通用 App 一次（GameAppLauncher.universalReady），不再按款维护。
  *
- * 所有方法都在后台线程上调（库扫描的执行器）：PackageManager 是 binder 调用，解 APK 要开 zip。
+ * 所有方法都在后台线程上调（库扫描的执行器）：文件扫描不走主线程。
  */
 @Singleton
 class LibraryBoardScanner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val paths: AppPaths,
     private val placedStore: PlacedGamesStore,
+    private val gameApps: GameAppLauncher,
 ) {
-    private val pm: PackageManager get() = context.packageManager
+    /** 导入文件夹：交付目的地的真实位置（通用 App 未装时 builder 先建树） */
+    private val importDir: File get() = paths.universalImportDir
+
+    /** 交付目录：两件套组装桥的落点（已构建 = 回执在、两件套在） */
+    private val deliveryDir: File get() = paths.deliveryDir
 
     /**
-     * 扫 Games 目录：三件套（manifest.json / index.tsv / game-build-artifact.json）齐 = 已就位
-     *（与游戏 app 的登记扫描同一份契约，半截暂存 .part 不认）。元数据从台账补；台账没有的
-     *（台账丢了 / 手工摆进来的）从目录自身合成——设备是事实源，台账不是。
+     * 已构建：交付目录里组装桥的回执（<名字>.json）+ 两件套都在。元数据从台账补
+     * （名字 / 源文件）；台账没有的从回执自身合成——设备是事实源，台账不是。
      */
-    fun scanPlaced(): Map<String, PlacedGame> {
-        val root = paths.s2aGames
-        val dirs = root.listFiles()?.filter { it.isDirectory && InPlaceLayout.isTitleId(it.name) }
-            ?: return emptyMap()
-        if (dirs.isEmpty()) return emptyMap()
+    fun scanBuilt(): Map<String, PlacedGame> {
+        val placement = InPlacePlacement(importDir)
         val ledger = placedStore.all()
         val out = LinkedHashMap<String, PlacedGame>()
-        for (dir in dirs) {
-            val tid = dir.name.uppercase()
-            if (!placedComplete(dir)) continue
-            out[tid] = ledger[tid]?.takeIf { runCatching { File(it.path).canonicalPath == dir.canonicalPath }.getOrDefault(false) }
-                ?: synthesize(dir, tid)
+        for (dir in deliveryDir.listFiles()?.filter { it.isDirectory }.orEmpty()) {
+            val sidecar = placement.readSidecar(dir) ?: continue
+            val tid = sidecar.titleId.uppercase()
+            val remembered = ledger[tid]
+            out[tid] = PlacedGame(
+                titleId = tid,
+                path = dir.canonicalPath,
+                name = remembered?.name?.takeIf { it.isNotBlank() } ?: sidecar.name,
+                s2armPath = sidecar.s2arm.absolutePath,
+                imgPath = sidecar.img.absolutePath,
+                releaseDir = dir.absolutePath,
+                source = remembered?.source.orEmpty(),
+                packId = sidecar.packId,
+                placedAt = remembered?.placedAt ?: sidecar.s2arm.lastModified(),
+                bytes = sidecar.bytes,
+            )
         }
         return out
     }
 
-    /** 三件套齐（游戏 app 的 GameInstall.installInPlace 认的同一份契约） */
-    private fun placedComplete(dir: File): Boolean =
-        File(dir, "manifest.json").isFile && File(dir, "index.tsv").isFile &&
-            File(dir, "game-build-artifact.json").isFile
-
-    /** 台账没有的就位目录：从目录自身合成一条（名字留空，卡片推导时用已装包的 label 补） */
-    private fun synthesize(dir: File, titleId: String): PlacedGame {
-        val artifact = runCatching { File(dir, "game-build-artifact.json").readText() }.getOrDefault("")
-        return PlacedGame(
-            titleId = titleId,
-            path = dir.canonicalPath,
-            name = "",
-            apkPath = File(dir, "game.apk").absolutePath,
-            releaseDir = "",
-            contentRoot = InPlaceLayout.contentRootFromArtifact(artifact),
-            placedAt = dir.lastModified(),
-        )
-    }
-
-    /** PackageManager 的 org.s2arm.game.* 包列表 = 已安装（label / 版本 / 装机时间都来自系统） */
-    fun scanInstalled(): List<InstalledGame> {
-        val packages = try {
-            pm.getInstalledPackages(PackageManager.GET_META_DATA)
-        } catch (e: Exception) {
-            return emptyList()
-        }
-        return packages.mapNotNull { info ->
-            val tid = LibraryBoard.titleIdOfPackage(info.packageName) ?: return@mapNotNull null
-            val app = info.applicationInfo ?: return@mapNotNull null
-            InstalledGame(
-                titleId = tid,
-                packageName = info.packageName,
-                label = runCatching { pm.getApplicationLabel(app).toString() }.getOrDefault(""),
-                versionName = info.versionName.orEmpty(),
-                lastUpdateTime = info.lastUpdateTime,
-            )
-        }
-    }
+    /** 已交付：台账里的交付记录（交付成功即登记；通用 App 导入完成会删 .s2arm——那是它自己报的完成，
+     *  导入与安装结果以通用 App 库页为准，builder 不以「两件还在」倒推交付态） */
+    fun scanPlaced(): Map<String, PlacedGame> = placedStore.all()
 
     /**
-     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）：已装走 PackageManager.getApplicationIcon；
-     * 未装（已就位）从产物 game.apk 解（archive 形态 loadIcon），兜底就位目录的 icon.jpg；
-     * 都拿不到 → null（卡片用占位图）。图标失败不影响状态机。
+     * 卡片图标（调用方在 IO 线程上，全异步不卡列表）：通用 App 装了用它的图标（游戏的图标在
+     * 通用 App 库页，builder 不再从每款 APK 解）；没装 → null（卡片用占位图）。图标失败不影响状态机。
      */
     fun iconFor(card: LibraryCard, maxSize: Int): Bitmap? {
-        card.installed?.let { installed ->
-            runCatching { drawableToBitmap(pm.getApplicationIcon(installed.packageName), maxSize) }
-                .getOrNull()?.let { return it }
-        }
-        card.placed?.let { placed ->
-            archiveIcon(File(placed.path, "game.apk"), maxSize)?.let { return it }
-            GameIcon.decode(File(placed.path, "icon.jpg").absolutePath, maxSize)?.let { return it }
-        }
-        return null
+        if (!gameApps.universalReady()) return null
+        return runCatching {
+            context.packageManager.getApplicationIcon(GameAppLauncher.UNIVERSAL_PACKAGE)
+        }.getOrNull()?.let { drawableToBitmap(it, maxSize) }
     }
-
-    /** 未装 APK 的图标：archive 形态解出 ApplicationInfo 再 loadIcon（launcher 显示 APK 图标的同款路子） */
-    private fun archiveIcon(apk: File, maxSize: Int): Bitmap? = runCatching {
-        if (!apk.isFile) return null
-        val info = pm.getPackageArchiveInfo(apk.absolutePath, 0) ?: return null
-        val app = info.applicationInfo ?: return null
-        // archive 形态下 PM 不给全 sourceDir，loadIcon 解资源要它指回 APK 自身
-        app.sourceDir = apk.absolutePath
-        app.publicSourceDir = apk.absolutePath
-        drawableToBitmap(app.loadIcon(pm), maxSize)
-    }.getOrNull()
 
     private fun drawableToBitmap(drawable: Drawable, maxSize: Int): Bitmap {
         val width = drawable.intrinsicWidth.coerceIn(1, maxSize)

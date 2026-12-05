@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
     @Inject lateinit var keysStore: com.nx.android.data.KeysStore
     @Inject lateinit var gameApps: com.nx.android.data.GameAppLauncher
     @Inject lateinit var buildToPlay: com.nx.android.appstate.BuildToPlayCoordinator
+    @Inject lateinit var placement: com.nx.android.appstate.PlacementState
     @Inject lateinit var update: UpdateState
     /** 页面状态快照：构建页/库页的事实落一份文件（原给助手读；agent 已砍，快照机制保留） */
     @Inject lateinit var pageState: PageStateStore
@@ -147,6 +148,21 @@ class MainActivity : ComponentActivity() {
         }
         onboarding.storageOk = storageGranted()
         onboarding.batteryOk = batteryUnrestricted()
+        // 直写导入文件夹被拒的回退口（swap-delivery-to-two-piece）：FileProvider 把 .s2arm 递给
+        // 通用 App（ACTION_VIEW，它的 VIEW 过滤器按扩展名认，「打开」落进同一导入文件夹照常配对）
+        placement.needsView = { s2arm ->
+            runCatching {
+                val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", s2arm)
+                startActivity(Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/octet-stream")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }.onFailure { toast(locale.str(R.string.play_failed, it.message ?: it.javaClass.simpleName)) }
+        }
+        // 通用 App 未装的挂起口：接首装引导（同一安装通道；装好后在完成卡点「交付」重试）
+        placement.needsInstall = {
+            toast(locale.str(R.string.play_universal_guide))
+            buildToPlay.guideUniversal()
+        }
         GamepadScan.start(this)   // 顶栏的手柄入口要知道有几只手柄接着
         launchTab = intent?.getIntExtra(EXTRA_TAB, 0) ?: 0
         launchBuildId = intent?.getStringExtra(EXTRA_BUILD_ID).orEmpty()
@@ -195,6 +211,12 @@ class MainActivity : ComponentActivity() {
             if (port.running) {
                 toast(locale.str(R.string.runtime_busy))
             } else if (file.canRead()) {
+                // 通用 App 预检（不拦构建）：没装就先弹一次安装引导（非阻塞）；玩家跳过或没装完，
+                // 构建照常，交付时 PlacementState 挂起并再走这条通道
+                if (!gameApps.universalReady()) {
+                    toast(locale.str(R.string.play_universal_guide))
+                    buildToPlay.guideUniversal()
+                }
                 // 落位跟着这个游戏的数据包走：它在可移动卡上，新包就建在那儿（内部存储的那份不动）
                 val packDir = library.packDirOf(file)?.absolutePath
                 PortService.start(this, file.absolutePath, prefs.keys,
@@ -223,16 +245,11 @@ class MainActivity : ComponentActivity() {
             } else toast(locale.str(R.string.shortcut_unsupported))
         },
         onToast = { toast(it) },
-        // 装已就位产物的 game.apk：FileProvider 把 APK 递给系统安装器（file_paths.xml 的
-        // files-path 覆盖私有 release、external-path 覆盖就位目录）；覆盖装不动游戏 app 的数据
-        onInstallApk = { apk -> installApk(apk) },
-        // 玩（R5）：拉起游戏 app 直接起局
+        // 玩：拉起通用 App 到库页（游戏在它里面起局）；没装由 playPlaced 走安装引导
         onPlayGame = { e -> playPlaced(e) },
-        // 玩（卡片墙）：可玩态卡片点卡直接起局（同一条 R5 链路，只是入口是卡片）
+        // 玩（卡片墙）：已构建 / 已交付卡片点卡——与详情页的「玩」同一条链
         onPlayPlaced = { placed -> playPlaced(placed) },
-        // 玩（卡片墙）：已安装未就位卡片用包名直接拉起（包名来自 PackageManager 扫描，设备事实）
-        onPlayPackage = { pkg -> playPackage(pkg) },
-        // 构建后自动安装（build-to-play-automation）：默认开；关 = 就位完成即止（R4 手动链）
+        // 构建后自动装通用 App（swap-delivery-to-two-piece）：默认开；关 = 交付完成即止
         autoInstall = { prefs.bool(PrefsStore.AUTO_INSTALL, true) },
         onSetAutoInstall = { on -> prefs.put(PrefsStore.AUTO_INSTALL, on) },
         autoInstallOf = { titleId -> buildToPlay.stateFor(titleId) },
@@ -289,58 +306,37 @@ class MainActivity : ComponentActivity() {
     )
 
     /**
-     * 玩（R5）：拉起已就位游戏对应的游戏 app 直接起局。包名与安装态的判定都在 GameAppLauncher
-     *（权威源是就位产物的 game.apk：就位目录兄弟文件优先、私有 release 同字节副本兜底）；
-     * 成了游戏 app 前台起局，败了在这里说人话，不静默。
+     * 玩：拉起通用 App 到库页（swap-delivery-to-two-piece）。没装 = 引导安装（一次，装完回「玩」；
+     * 二次构建不再弹）；被停用 / 起不来说人话，不静默。
      */
     private fun playPlaced(e: com.nx.android.domain.GameEntry) {
-        val placed = e.placed ?: return
-        playPlaced(placed)
+        playPlaced(e.placed ?: com.nx.android.domain.PlacedGame(
+            titleId = e.titleId, path = "", name = e.label, s2armPath = "", imgPath = "", releaseDir = ""))
     }
 
-    /** 玩（卡片墙）：可玩态卡片点卡直接起局——与详情页的「玩」同一条 R5 链路 */
+    /** 玩（卡片墙）：已构建 / 已交付卡片点卡——与详情页的「玩」同一条链 */
     private fun playPlaced(placed: com.nx.android.domain.PlacedGame) {
-        reportPlay(gameApps.launch(placed))
+        when (val r = gameApps.launch()) {
+            is com.nx.android.domain.PlayResult.NotInstalled -> {
+                toast(locale.str(R.string.play_universal_guide))
+                buildToPlay.guideInstall(placed)   // 引导安装（装上后两件套导入即玩）
+            }
+            else -> reportPlay(r)
+        }
     }
 
-    /**
-     * 玩（卡片墙）：已安装未就位的卡片用包名直接拉起（包名来自 PackageManager 扫描，设备事实）。
-     * 游戏 app 自己从包名解 titleId 起局；就位产物不在时它自己的红字会说（不静默）。
-     */
-    private fun playPackage(pkg: String) {
-        reportPlay(gameApps.launchPackage(pkg))
-    }
-
-    /** 拉起结果的统一回话：成了不说什么（游戏 app 已前台），败了说人话，不静默 */
+    /** 拉起结果的统一回话：成了不说什么（通用 App 已前台），败了说人话，不静默 */
     private fun reportPlay(r: com.nx.android.domain.PlayResult) {
         when (r) {
-            is com.nx.android.domain.PlayResult.Started -> Unit   // 游戏 app 前台起局
+            is com.nx.android.domain.PlayResult.Started -> Unit   // 通用 App 前台
             is com.nx.android.domain.PlayResult.NotInstalled ->
-                toast(locale.str(R.string.play_not_installed))
+                toast(locale.str(R.string.play_universal_guide))
             is com.nx.android.domain.PlayResult.Disabled ->
                 toast(locale.str(R.string.play_disabled))
             is com.nx.android.domain.PlayResult.Unreadable ->
                 toast(locale.str(R.string.play_apk_unreadable, r.detail))
             is com.nx.android.domain.PlayResult.Failed ->
                 toast(locale.str(R.string.play_failed, r.detail))
-        }
-    }
-
-    /**
-     * 装已就位产物的 game.apk：经 FileProvider（${applicationId}.fileprovider）把 APK 递给系统
-     * 安装器（私有 release 优先、就位目录兄弟文件兜底——PlacedGame.installSource）。安装器自己的
-     * 界面说结果（签名不符 / 空间不足都在它那儿）；起不来安装器（没有安装器、APK 不在）在这里
-     * 说人话，不静默。
-     */
-    private fun installApk(apk: File) {
-        if (!apk.isFile) { toast(locale.str(R.string.install_apk_missing, apk.absolutePath)); return }
-        try {
-            val uri = androidx.core.content.FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
-            startActivity(Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-        } catch (e: Exception) {
-            toast(locale.str(R.string.install_apk_failed, e.message ?: e.javaClass.simpleName))
         }
     }
 

@@ -5,7 +5,7 @@
 #
 # Inputs (env overrides):
 #   NX2A_CACHE   nx2android's payload cache (the nixport rootfs + the .NET runtime tarballs)
-#   S2ARM_REPO   the S2Arm checkout the packaging tools come from (git archive of HEAD)
+#   S2ARM_REPO   the S2Arm checkout the packaging tools come from (git archive of the pinned S2ARM_REF)
 #   S2A_ENGINE   the prebuilt engine dir (engine_template.py output: engine.apk + identity.json + engine.json)
 #   S2A_FONTS    the shared fonts dir (*.bfttf)
 #   PAYLOAD_BIN  prebuilt guest binaries: s2a-rewrite, nx_unpack/ (publish dir), zstd, xxd
@@ -15,7 +15,7 @@
 #   tool/toolchain/dotnet/  the .NET runtime (nx_unpack runs on it; SDK 只留版本闸占位 sdk/<version>/dotnet.dll)
 #   tool/pylibs/            the pinned Python packages (capstone, lz4, numpy, Pillow, zstandard)
 #   tool/s2a/               the S2Arm source tree (pack/, runtime/, android/tools, ...; no compat/tree)
-#   tool/s2a/Binaries/Android/engine/    the prebuilt engine (engine.apk, identity.json, engine.json)
+#   tool/s2a/Binaries/Android/engine/    the prebuilt universal app (debug-signed universal-unsigned.apk, identity.json)
 #   tool/s2a/Binaries/Prepare/rewriter/  the C rewriter (linux-arm64, prebuilt) + the .source sidecar
 #   tool/nx_unpack/         nx_unpack publish dir (linux-arm64, framework-dependent)
 #   tool/bin/               zstd, xxd (the rootfs has neither; both run on the rootfs's libraries)
@@ -27,6 +27,13 @@ ROOT=$PWD
 
 NX2A_CACHE=${NX2A_CACHE:-${HOME}/mygitworks/nx2android/packaging/android-apk/.cache}
 S2ARM_REPO=${S2ARM_REPO:-${HOME}/mygitworks/S2Arm}
+# 载荷源钉在 b28ade173a3ed0f9193ed7e2f091ae445d8de520（S2ARM_REF 可显式覆盖）。语义保留：载荷是
+# 「某一份上游快照 + 本仓补丁」的确定产物，不得随 S2Arm 工作区 HEAD 漂移——工作区停在哪个提交
+# 不该改变出包内容。b28ade17 起交付契约 = 通用 App + 两件套（android-delivery/<程序号>/，上游
+# 4b0f4c42），app 侧按 change swap-delivery-to-two-piece 迁移。后续同步上游：改这里 + 重走
+# on-device-offline-shaders 偏差 1 的锚点清单（roots.sh 三补丁 / BUILD_ENV_ALLOWED marker /
+# 裁剪保留面 / REQ_SDK / engine.json 阶段键）。
+S2ARM_REF=${S2ARM_REF:-b28ade173a3ed0f9193ed7e2f091ae445d8de520}
 S2A_ENGINE=${S2A_ENGINE:-/tmp/s2a-engine}
 S2A_FONTS=${S2A_FONTS:-/tmp/s2a-fonts}
 PAYLOAD_BIN=${PAYLOAD_BIN:-/tmp/s2a-payload-bin}
@@ -38,16 +45,26 @@ ASSETS=$ROOT/app/src/main/assets
 PY_DEPS="capstone==5.0.7 lz4==4.4.5 numpy==2.4.2 Pillow==12.3.0 zstandard==0.25.0"
 
 for f in "$NX2A_CACHE/payload-arm64.tar.gz" "$NX2A_CACHE/dotnet-sdk-10.0.403-linux-arm64.tar.gz" \
-         "$S2A_ENGINE/engine.apk" "$S2A_ENGINE/identity.json" "$S2A_ENGINE/engine.json" \
+         "$S2A_ENGINE/universal-unsigned.apk" "$S2A_ENGINE/identity.json" \
          "$PAYLOAD_BIN/s2a-rewrite" "$PAYLOAD_BIN/nx_unpack/nx_unpack" "$PAYLOAD_BIN/zstd" "$PAYLOAD_BIN/xxd" "$PAYLOAD_BIN/xz"; do
     [[ -e $f ]] || { echo "missing input: $f" >&2; exit 1; }
 done
+# 通用 App 的签名钥：apk_sign.py 机器钥（~/.s2arm/android/signing-key.json，sign 时自生成），
+# 不进仓、不进 payload.pkg；钥丢失重新生成 = 签名变 = 用户卸载重装一次（与固定 keystore 同语义）
 
 work=$(mktemp -d /tmp/s2a-payload-build.XXXXXX)
 SIM=
 trap 'rm -rf "$work" ${SIM:+"$SIM"}' EXIT
 mkdir -p "$work/rootfs" "$work/tool/toolchain/dotnet" "$work/tool/pylibs" "$work/tool/s2a" \
          "$work/tool/bin" "$work/tool/tools" "$work/s2a-fonts"
+
+# 指定 ref 的只读工作副本：shared clone 不复制对象、checkout 只写 clone 自己（S2Arm 仓零写操作）。
+# 所有 git 读（archive / show / ls-tree / rev-parse）都走它，吃工作区 checkout 状态的口子一起堵上。
+REFREPO=$work/s2a-ref
+git clone --shared -q "$S2ARM_REPO" "$REFREPO"
+git -C "$REFREPO" checkout -q --detach "$S2ARM_REF" \
+    || { echo "S2ARM_REF 取不到: ${S2ARM_REF}（$S2ARM_REPO 里没有这个 ref）" >&2; exit 1; }
+echo ">> S2Arm 源 ref: ${S2ARM_REF}（钉版，见 S2ARM_REF 注释）"
 
 echo ">> rootfs"
 tar xzf "$NX2A_CACHE/payload-arm64.tar.gz" -C "$work" rootfs-arm64.tar
@@ -465,7 +482,7 @@ done
 # 版本闸对齐断言：占位 sdk 的版本必须等于上游 global.json 要的版本。compat 不在 archive 清单里，
 # git show 是唯一正源（不读工作区文件，不吃 checkout 状态）。上游 bump global.json 而载荷没跟上时
 # 在这里 fail 出包——不然占位闸静默漂移，到设备上出包才红。
-REQ_SDK=$(git -C "$S2ARM_REPO" show HEAD:compat/tree/global.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["sdk"]["version"])')
+REQ_SDK=$(git -C "$REFREPO" show HEAD:compat/tree/global.json | python3 -c 'import json,sys; print(json.load(sys.stdin)["sdk"]["version"])')
 [[ ${REQ_SDK} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "global.json 的 sdk.version 取不到或不像版本号: '${REQ_SDK}'" >&2; exit 1; }
 [[ -d $DOTNET_DIR/sdk/${REQ_SDK} && -e $DOTNET_DIR/sdk/${REQ_SDK}/dotnet.dll ]] \
     || { echo "dotnet 占位闸与 global.json 漂移: 要 sdk/${REQ_SDK}，暂存树里是 [$(ls "$DOTNET_DIR/sdk" 2>/dev/null | tr '\n' ' ')]" >&2; exit 1; }
@@ -481,22 +498,22 @@ python3 -m pip install -q --target "$work/tool/pylibs" \
     $PY_DEPS
 
 echo ">> S2Arm source (no compat/tree, no build)"
-git -C "$S2ARM_REPO" archive HEAD pack runtime android tools launchers graphics translator services \
+git -C "$REFREPO" archive HEAD pack runtime android tools launchers graphics translator services \
     | tar -x -C "$work/tool/s2a"
 
 # s2a 源码副本裁剪（A6）：guest 只跑 pack/oneclick → pack/targets/android + android/tools + 各 stage，
-# 他平台启动器与测试不进载荷。graphics/metal 已核实可删：direct.tsv 的 gal_*.m 是 Apple 直连阶段
-# （metal-tt 要 Xcode）的输入；安卓的「direct」是 direct-vulkan 描述符流（android/tools/direct_library.py
-# + make_pack.py，全树 grep 无 metal 引用），oneclick.sh/package.py 也不引用 metal。
-# launchers/shared 保留（其他启动器共用件可能引用，未核实前不删）。
+# 他平台启动器与测试不进载荷（shell 阶段不跑，阶段键走 engine.json 快照，安卓路径无引用）。
+# graphics/metal 不删（12-05 重验，推翻旧结论）：pack/stage_inputs/direct.tsv 把 gal_abi.h / gal_be.h /
+# gal_internal.h / gal_vpull.m / gal_formats.h 列为 direct 链「入」，graphics/dsx 源码 include 它们，
+# 安卓 direct 链的 stage_direct.sh 要跑 dsh_vklib.py fp + direct_lib.py；shell.tsv 也大量引用；
+# 全量仅 4 MB，不值得为一个目录冒键断的红。
 S2A_SRC=$work/tool/s2a
 du -sm "$S2A_SRC" | awk '{print "   裁前 s2a 源: "$1" MB"}'
 rm -rf "$S2A_SRC/android/tests" \
        "$S2A_SRC/launchers/macos" \
        "$S2A_SRC/launchers/windows" \
        "$S2A_SRC/graphics/nvn/tests" \
-       "$S2A_SRC/graphics/tools/direct/tests" \
-       "$S2A_SRC/graphics/metal"
+       "$S2A_SRC/graphics/tools/direct/tests"
 for f in "$S2A_SRC/pack/oneclick/oneclick.sh" "$S2A_SRC/pack/targets/android/package.py" \
          "$S2A_SRC/android/tools/make_pack.py" "$S2A_SRC/android/tools/direct_library.py" \
          "$S2A_SRC/launchers/shared" "$S2A_SRC/graphics/widen/scan/wide_scan.py"; do
@@ -523,6 +540,44 @@ open(p, 'w', encoding='utf-8').write(s.replace(marker, add + marker, 1))
 print('patched BUILD_ENV_ALLOWED for the guest')
 PY
 
+# prune 加强（builder 端手机取舍，打在 shell 根管理上——安卓 guest 的刷新链走 pack/refresh.sh +
+# pack/roots.sh 的 shell 根管理；pack/orch/roots.py 是 Mac/ipa 的 python 编排，本路径不执行）：
+# ① 本机文件系统无块克隆（FICLONE 不可用 → filecopy 静默全拷），每个阶段根是整份实拷，上游
+#    「只留现行 + 上一版」在手机上就是 24+ GB 死重 → 只留现行；
+# ② _root_trash 的删除是 detached 后台子进程，会被 Android 幻影进程回收杀掉，.trash 只进不出
+#    （实测 roots 里 8 根 + .trash 积到 99.6 GB）→ 改前台删（12 GB 约 6-12 秒，换取空间立时回收）；
+# ③ 逐根打印保留/删除/钉 状态到 stderr（落 refresh.log），行为可审计；
+# ④ 钉的新鲜度约束：长命父进程（oneclick/refresh）给每个历史现行留钉且从不清理，无块克隆时被钉的
+#    旧根是实拷死重——钉只在「pid 活着 且 2 分钟内写过」时有效，陈旧钉拆掉放行修剪（真在途的克隆
+#    读 12 GB 不超过 1 分钟，不受影响）。
+# 补丁只打载荷副本，assert 幂等。
+python3 - "$work/tool/s2a/pack/roots.sh" <<'PY'
+import subprocess, sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old_prune_tail = "| tail -n +2 | while read -r d; do _root_pinned \"$d\" || _root_trash \"$d\"; done; }"
+new_prune_tail = ("| while read -r d; do if _root_pinned \"$d\"; then echo \"prune: 跳过（钉住）$d\" >&2; "
+                  "else echo \"prune: 删 $d\" >&2; _root_rm \"$d\" || _root_trash \"$d\"; fi; done; }")
+old_trash = "( ( _root_rm \"$t\" ) > /dev/null 2>&1 & )   # 两层子 shell：删的进程不是调用方的子进程，调用方的 wait 不等它"
+new_trash = "_root_rm \"$t\"   # builder 端（手机）：后台删的 detached 子进程会被 Android 幻影进程回收杀掉，.trash 只进不出——改前台删"
+old_pin = ("    read -r p l < \"$f\"; [ \"$p\" = \"$$\" ] && continue   # 自己的钉不算：自己 commit 之后不会再读自己取过的旧根（并行的别的阶段才会）\n"
+           "    [ -n \"$p\" ] && [ \"$(_root_lstart \"$p\")\" = \"$l\" ] && return 0; rm -f \"$f\"; done; return 1; }")
+new_pin = ("    read -r p l < \"$f\"; [ \"$p\" = \"$$\" ] && continue   # 自己的钉不算（原文）\n"
+           "    # builder 端（手机）：长命父进程（oneclick/refresh）会给每个历史现行留钉且从不清理——无块克隆时\n"
+           "    # 被钉的旧根是 12+ GB 实拷死重。钉只在「pid 活着 且 钉文件 2 分钟内写过」时有效（真在途的克隆\n"
+           "    # 读 12 GB 不超过 1 分钟）；陈旧钉一律拆掉放行修剪。\n"
+           "    [ -n \"$p\" ] && [ \"$(_root_lstart \"$p\")\" = \"$l\" ] && [ -z \"$(find \"$f\" -mmin +2 2>/dev/null)\" ] && return 0\n"
+           "    rm -f \"$f\"; done; return 1; }")
+for old, new, tag in ((old_pin, new_pin, 'pin freshness'), (old_prune_tail, new_prune_tail, 'prune tail'), (old_trash, new_trash, 'trash foreground')):
+    assert old in s, f'{tag} marker not found'
+    assert new not in s, f'{tag} already patched'
+    s = s.replace(old, new, 1)
+open(p, 'w', encoding='utf-8').write(s)
+r = subprocess.run(['bash', '-n', p], capture_output=True, text=True)
+assert r.returncode == 0, f'patched roots.sh syntax: {r.stderr}'
+print('patched roots.sh prune (keep-current-only, foreground rm) for the guest')
+PY
+
 echo ">> guest binaries + engine + fonts"
 # the rewriter lives in the prebuilt-tools tree (upstream rewriter.py prebuilt_path():
 # S2A_PREBUILT_TOOLS/rewriter/s2a-rewrite + a .source sidecar with the source digest)
@@ -536,7 +591,7 @@ mkdir -p "$work/tool/perl5/Digest" "$work/tool/perl5/auto/Digest/SHA"
 cp "$PAYLOAD_BIN/perl5/Digest/SHA.pm" "$work/tool/perl5/Digest/"
 cp "$PAYLOAD_BIN/perl5/auto/Digest/SHA/SHA.so" "$work/tool/perl5/auto/Digest/SHA/"
 cp packaging/payload-tools/patch_interp.py packaging/payload-tools/fix_globalization.py \
-   packaging/payload-tools/guest_fix.py "$work/tool/tools/"
+   packaging/payload-tools/guest_fix.py packaging/payload-tools/two_piece.py "$work/tool/tools/"
 # the launcher's prebuilt tools + engine snapshot (no git / dotnet build / make in the guest):
 #   Binaries/Prepare/Tzdata  make_tzdata.sh's BUNDLED path (no zic compile)
 #   Binaries/Prepare/romfs   romfs_index.sh's S2A_PREBUILT_TOOLS path (NativeAOT, no dotnet build)
@@ -593,14 +648,14 @@ PY
 rm -rf "$SIM"
 # engine.json for engine_snap(): the git-object keys, computed here with the Mac's git (the payload has no .git)
 STAGE_KEYS=$(
-    cd "$S2ARM_REPO"
+    cd "$REFREPO"
     for t in pack/stage_inputs/*.tsv; do
         st=$(basename "$t" .tsv)
         [ "$st" = equiv ] && continue
         k=$(bash -c "source pack/stage_keyfiles.sh; stage_files_key $st" 2>/dev/null) && printf '%s %s\n' "$st" "$k"
     done
 )
-python3 - "$S2ARM_REPO" "$STAGE_KEYS" > "$work/tool/s2a/engine.json" <<'PY'
+python3 - "$REFREPO" "$STAGE_KEYS" > "$work/tool/s2a/engine.json" <<'PY'
 import json, subprocess, sys
 repo, stage_keys = sys.argv[1], sys.argv[2]
 def rev(*args):
@@ -619,8 +674,38 @@ print(json.dumps({
 }, indent=2))
 PY
 mkdir -p "$work/tool/s2a/Binaries/Android/engine"
-cp "$S2A_ENGINE/engine.apk" "$S2A_ENGINE/identity.json" "$S2A_ENGINE/engine.json" \
+# 通用 App（上游 engine_template.py 产出 universal-unsigned.apk + identity.json）：identity.json 随
+# 出包绑直连编译器身份（package.py --engine 只取它）；universal APK 在这里按上游发版口径签 v2
+# （apk_sign.py 机器钥；对齐/校验闸见下面签名段）。文件名沿用上游产物名，签名事实见签名段注释。
+cp "$S2A_ENGINE/universal-unsigned.apk" "$S2A_ENGINE/identity.json" \
    "$work/tool/s2a/Binaries/Android/engine/"
+BT=$(ls "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" 2> /dev/null | sort -V | tail -1)
+ZIPALIGN="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/$BT/zipalign"
+ENG_APK=$work/tool/s2a/Binaries/Android/engine/universal-unsigned.apk
+[[ -x $ZIPALIGN ]] || { echo "找不到 zipalign（ANDROID_HOME/build-tools/<版>/zipalign）：装 Android build-tools 再组载荷" >&2; exit 1; }
+# 对齐 → 签名 → 校验闸（顺序不能倒：zipalign 移条目，必须发生在签名前；.so 是未压缩条目，
+# 设备按 16KB 页 mmap 提取，偏了就是 INSTALL_FAILED_INVALID_APK——Y700 实装踩过）
+"$ZIPALIGN" -f -P 16 4096 "$ENG_APK" "$ENG_APK.aligned" \
+    || { echo "zipalign 失败（16KB 页对齐 .so + 4 字节全对齐）" >&2; exit 1; }
+mv -f "$ENG_APK.aligned" "$ENG_APK"
+# 签名用上游发版同款 android/tools/apk_sign.py（纯标准库，往 ZIP 末尾注入 v2 签名块，条目字节
+# 零改动——对齐得以保留）。不用 apksigner：36.0.0 实测签名时把每个 .so 条目挪偏 +8 字节
+# （未签 7/7 对齐 → 签后 0/7，Mac 复现两次），装上设备就是 INSTALL_FAILED_INVALID_APK。
+# 签名钥 = ~/.s2arm/android/signing-key.json（apk_sign 自管，机器一份；换钥机上已装的覆盖
+# 不了——覆盖装签名稳定的语义不变）。文件名沿用上游产物名，签名事实见这段注释。
+python3 "$work/tool/s2a/android/tools/apk_sign.py" sign "$ENG_APK" \
+    || { echo "通用 App 签名失败（apk_sign.py sign）" >&2; exit 1; }
+# 校验闸：4 字节全对齐 + .so 16KB 页对齐 + v2 签名可验。任一不过 = 组载荷红（不带病上手机）
+"$ZIPALIGN" -c -P 16 4096 "$ENG_APK" \
+    || { echo "16KB 对齐校验不过（签名步骤不该动条目）" >&2; exit 1; }
+BT_APKSIGNER="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/$BT/apksigner"
+[[ -x $BT_APKSIGNER ]] && "$BT_APKSIGNER" verify "$ENG_APK" \
+    || { echo "签名核验失败（apksigner verify）" >&2; exit 1; }
+echo "   通用 App 已按上游发版口径签 v2（apk_sign.py 机器钥），16KB 对齐校验过"
+# 引擎目录的 engine.json：adapter.deliver 的出包版本（packed_by）读它（core.engine_commit）。
+# 只写 commit——本仓库没有发版 tag（release_version 空串，displayVersion 写了也是空，launcher 同此）。
+printf '{\n  "commit": "%s"\n}\n' "$(git -C "$REFREPO" rev-parse HEAD)" \
+    > "$work/tool/s2a/Binaries/Android/engine/engine.json"
 cp "$S2A_FONTS"/*.bfttf "$work/s2a-fonts/"
 
 echo ">> payload.pkg"

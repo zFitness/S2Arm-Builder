@@ -58,17 +58,17 @@ internal val previewGames = listOf(
     PreviewGame(previewEntry("0100000000040000", "Dragon Ball Xenoverse 2"), GameStatus.DONE),
 )
 
-/** 预览里的卡片墙（library-emulator-ui）：可玩 / 构建中 / 已就位 / 已安装 / 未构建 / 失败各一张 */
+/** 预览里的卡片墙（library-emulator-ui）：已交付 / 构建中 / 已构建 / 未构建 / 失败各一张 */
 internal val previewCards = listOf(
     com.nx.android.domain.LibraryCard(
         titleId = "0100000000010000", name = "Hades II",
-        state = com.nx.android.domain.CardState.PLAYABLE,
+        state = com.nx.android.domain.CardState.DELIVERED,
         placed = com.nx.android.domain.PlacedGame(
-            "0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000", "Hades II",
-            "/data/releases/u/game.apk", "/data/releases/u", placedAt = 1735689600000L),
-        installed = com.nx.android.domain.InstalledGame(
-            "0100000000010000", "org.s2arm.game.t0100000000010000", "Hades II",
-            lastUpdateTime = 1735689600000L),
+            "0100000000010000",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入", "Hades II",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.s2arm",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.img",
+            "/data/data/com.s2a.builder/files/build/out/delivery", placedAt = 1735689600000L),
         entry = previewGames[0].entry,
         lastBuildAt = 1735689600000L,
     ),
@@ -83,20 +83,14 @@ internal val previewCards = listOf(
     ),
     com.nx.android.domain.LibraryCard(
         titleId = "0100000000030000", name = "Metroid Dread",
-        state = com.nx.android.domain.CardState.PLACED,
+        state = com.nx.android.domain.CardState.BUILT,
         placed = com.nx.android.domain.PlacedGame(
-            "0100000000030000", "/storage/emulated/0/S2Arm/Games/0100000000030000", "Metroid Dread",
-            "/data/releases/v/game.apk", "/data/releases/v", placedAt = 1735680000000L),
+            "0100000000030000", "/data/data/com.s2a.builder/files/build/out/delivery", "Metroid Dread",
+            "/data/data/com.s2a.builder/files/build/out/delivery/Metroid Dread.s2arm",
+            "/data/data/com.s2a.builder/files/build/out/delivery/Metroid Dread.img",
+            "/data/data/com.s2a.builder/files/build/out/delivery", placedAt = 1735680000000L),
         entry = previewGames[2].entry,
         lastBuildAt = 1735680000000L,
-    ),
-    com.nx.android.domain.LibraryCard(
-        titleId = "0100000000040000", name = "Dragon Ball Xenoverse 2",
-        state = com.nx.android.domain.CardState.INSTALLED,
-        installed = com.nx.android.domain.InstalledGame(
-            "0100000000040000", "org.s2arm.game.t0100000000040000", "Dragon Ball Xenoverse 2",
-            lastUpdateTime = 1735670000000L),
-        lastBuildAt = 1735670000000L,
     ),
     com.nx.android.domain.LibraryCard(
         titleId = "0100000000050000", name = "Celeste",

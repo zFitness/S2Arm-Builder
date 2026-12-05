@@ -122,17 +122,13 @@ fun LibraryScreen(lib: LibraryState, port: PortState, actions: AppActions,
     var confirmCancel by remember { mutableStateOf(false) }
 
     /**
-     * 点卡片 = 主操作：可玩 / 已安装直接起局（无中间确认页），已就位走安装引导，
-     * 构建中去看进度，失败 / 未构建去构建（重试带同一源）。
+     * 点卡片 = 主操作：已构建 / 已交付直接拉起通用 App（无中间确认页；通用 App 没装时由
+     * MainActivity 走安装引导），构建中去看进度，失败 / 未构建去构建（重试带同一源）。
      */
     fun cardAction(card: LibraryCard) {
         when (card.state) {
-            // 玩（R5）：拉起游戏 app 直接起局；没装 / 被停用 / 起不来由 MainActivity 说人话
-            CardState.PLAYABLE -> card.placed?.let { actions.onPlayPlaced(it) }
-            // 已安装未就位：包在就能玩——用包名直接拉起（游戏 app 自己解 titleId）
-            CardState.INSTALLED -> card.installed?.let { actions.onPlayPackage(it.packageName) }
-            // 装机引导：装已就位的 game.apk（就位目录的兄弟文件优先，私有 release 兜底）
-            CardState.PLACED -> card.placed?.let { actions.onInstallApk(it.installSource() ?: File(it.apkPath)) }
+            // 玩：拉起通用 App 库页（游戏在它里面起局）；没装 / 被停用 / 起不来由 MainActivity 说人话
+            CardState.BUILT, CardState.DELIVERED -> card.placed?.let { actions.onPlayPlaced(it) }
             CardState.BUILDING -> {
                 // 去看进度：目标带上在跑的那个（与上游「查看构建」同一条路）
                 val target = port.gameFile.takeIf { port.running }?.let { File(it) }

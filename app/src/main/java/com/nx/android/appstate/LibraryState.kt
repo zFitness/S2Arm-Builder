@@ -73,18 +73,12 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 卡片墙选中的那张卡（heroIndex 索引的是 cards，不是 games） */
     val selectedCard: LibraryCard? get() = cards.getOrNull(heroIndex)
 
-    /** 卡片图标（IO 线程上调）：已装走 PackageManager，未装从产物 game.apk / icon.jpg 解 */
+    /** 卡片图标（IO 线程上调）：通用 App 装了用它的图标，没装用占位图 */
     fun cardIcon(card: LibraryCard, maxSize: Int): android.graphics.Bitmap? =
         boardScanner.iconFor(card, maxSize)
 
     /** 扫描线程上的中间结果：scan 与 publish 在同一执行器上先后跑（LatestScanCoordinator） */
     private var pendingCards = listOf<LibraryCard>()
-
-    /**
-     * 已就位卡的游戏 app 安装态（titleId → 安装态）：随库扫描一起刷新（后台线程查 PackageManager），
-     * 库页 / 详情页的「玩」按它分流——装了「玩」，没装「安装 APK」。
-     */
-    var gameAppInstalls by mutableStateOf(mapOf<String, com.nx.android.domain.GameAppInstall>()); private set
 
     var scanning by mutableStateOf(false); private set
 
@@ -107,19 +101,16 @@ class LibraryState @Inject constructor(private val port: PortState,
                 // the snapshot the assistant and the phone's tools read: the whole list, not ten of them
                 runCatching { snapshot.write(result) { statusOf(it) } }
                     .onFailure { AppLog.line("Library snapshot failed: ${it.message}") }
-                // 卡片墙（library-emulator-ui）：设备联合推导——Games 目录扫描 × PackageManager
-                // 包列表 × 构建会话（同一后台线程：binder 调用与文件扫描都不进主线程）
+                // 卡片墙（library-emulator-ui）：设备联合推导——交付目录 / 导入文件夹核对
+                // × 构建会话（同一后台线程：文件扫描不进主线程）
                 pendingCards = runCatching {
-                    LibraryBoard.derive(result, boardScanner.scanPlaced(), boardScanner.scanInstalled(), buildFacts())
+                    LibraryBoard.derive(result, boardScanner.scanBuilt(), boardScanner.scanPlaced(), buildFacts())
                 }.onFailure { AppLog.line("Library board derive failed: ${it.message}") }
                     .getOrDefault(emptyList())
             }
         },
         publish = { result ->
             games = result
-            // 游戏 app 安装态跟卡一起发布（同一后台线程：PackageManager 查询不进主线程）；
-            // 装机 / 卸装后回到库页会 rescan（MainActivity.onResume），状态跟着新
-            gameAppInstalls = gameApps.installsFor(result)
             cards = pendingCards
         },
         setScanning = { scanning = it },
@@ -281,9 +272,14 @@ class LibraryState @Inject constructor(private val port: PortState,
     /** 这个游戏的 title ID */
     fun titleIdOf(e: GameEntry): String? = e.titleId
 
-    /** 一个构建成功了：这个游戏是从哪个源文件建的，记下来（重建时用它） */
-    fun noteDone(source: String, pack: String) {
-        val titleId = libraryRepository.noteDone(source, pack) ?: return
+    /** 通用 App 在不在（全局一态）：详情页 / 库页「玩」按它分流（装了拉起，没装给安装引导） */
+    fun universalReady(): Boolean = gameApps.universalReady()
+
+    /** 一个构建成功了：源文件按 titleId 记（交付回执给 titleId；旧 noteDone 读数据包目录，两件套契约没有它），
+     *  并把源文件上的旧配置迁到 titleId 名下（按 title 记的配置） */
+    fun noteSourceOf(titleId: String, source: String) {
+        if (titleId.isEmpty() || source.isEmpty()) return
+        libraryRepository.rememberSource(titleId, source)
         configRepository.migrateSourceConfig(source, titleId)
         rescan()
     }

@@ -53,8 +53,8 @@ class PortState @Inject constructor(
     var stageStep by mutableStateOf(""); private set
     var stageNote by mutableStateOf(""); private set
     var progress by mutableStateOf(0f); private set
-    var apkPath by mutableStateOf(""); private set   // the PC flow's APK ('' in the app's mode: the pack is the only artifact)
-    var dataPath by mutableStateOf(""); private set  // the data pack, both modes' artifact
+    var s2armPath by mutableStateOf(""); private set   // the .s2arm side (the install pack; the terminal artifact)
+    var imgPath by mutableStateOf(""); private set     // the .img side (the game data image)
     var startedAt by mutableStateOf(0L); private set
     var log by mutableStateOf(listOf<String>()); private set
     var history by mutableStateOf(listOf<Record>()); private set
@@ -65,8 +65,8 @@ class PortState @Inject constructor(
 
     val running: Boolean get() = phase == PortPhase.RUNNING
 
-    /** The port's artifact (the pack in the app's mode, the APK on the PC flow); '' while it runs */
-    val outPath: String get() = apkPath.ifEmpty { dataPath }
+    /** The port's artifact (the .s2arm; '' while it runs) */
+    val outPath: String get() = s2armPath.ifEmpty { imgPath }
 
     /** Loads the history and answers the question "was a port interrupted?": the marker is still set */
     fun attach() {
@@ -85,8 +85,8 @@ class PortState @Inject constructor(
         stageOf = 0; stages = 0; stageName = ""; stageStep = ""; stageNote = ""
         stageFrac = 0f
         progress = 0f
-        apkPath = ""
-        dataPath = ""
+        s2armPath = ""
+        imgPath = ""
         log = listOf()
         startedAt = session.startedAt
         prefs.put(PORT_RUNNING, game)
@@ -132,8 +132,13 @@ class PortState @Inject constructor(
                 }
             }
             "result" -> {
-                apkPath = ev.apk
-                dataPath = ev.data
+                if (!ev.isTerminalResult) {
+                    // 一键出包自己的中间 result（program / pack 键）：两件套还没打，记日志不当终态
+                    say(locale.str(R.string.port_oneclick_delivery))
+                    return
+                }
+                s2armPath = ev.s2arm
+                imgPath = ev.img
                 progress = 1f
                 sessions.update(buildId) { it.copy(output = outPath, progress = 1f) }
             }
@@ -163,7 +168,7 @@ class PortState @Inject constructor(
         active?.let { active ->
             buildId = active.id
             gameFile = active.game
-            dataPath = active.output
+            s2armPath = active.output
             startedAt = active.startedAt
         }
         // 那次构建开始的时间还在 prefs 里：恢复它，历史与工作区才对得上

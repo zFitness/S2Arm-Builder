@@ -73,13 +73,12 @@ import java.util.Locale
  * 详情面板，从卡片的 ⓘ 进。
  */
 
-/** 状态徽章的颜色：可玩 / 已安装是绿的，构建中是黄的，已就位是品牌橙，失败是红的，未构建是灰的 */
+/** 状态徽章的颜色：已交付 / 已构建是绿的（起局即达），构建中是黄的，失败是红的，未构建是灰的 */
 internal fun cardStateColor(s: CardState): Color = when (s) {
     CardState.NOT_BUILT -> NxPalette.Unbuilt
     CardState.BUILDING -> NxPalette.Building
-    CardState.PLACED -> NxPalette.Brand
-    CardState.INSTALLED -> NxPalette.Ready
-    CardState.PLAYABLE -> NxPalette.Ready
+    CardState.BUILT -> NxPalette.Brand
+    CardState.DELIVERED -> NxPalette.Ready
     CardState.FAILED -> NxPalette.Danger
 }
 
@@ -87,17 +86,15 @@ internal fun cardStateColor(s: CardState): Color = when (s) {
 internal fun cardStateLabel(s: CardState): String = when (s) {
     CardState.NOT_BUILT -> stringResource(R.string.card_state_not_built)
     CardState.BUILDING -> stringResource(R.string.card_state_building)
-    CardState.PLACED -> stringResource(R.string.card_state_placed)
-    CardState.INSTALLED -> stringResource(R.string.card_state_installed)
-    CardState.PLAYABLE -> stringResource(R.string.card_state_playable)
+    CardState.BUILT -> stringResource(R.string.card_state_built)
+    CardState.DELIVERED -> stringResource(R.string.card_state_delivered)
     CardState.FAILED -> stringResource(R.string.card_state_failed)
 }
 
 /** 卡片主操作的文案（手柄提示条上确认键那一项）：与点卡片的动作一致 */
 @Composable
 internal fun cardActionLabel(card: LibraryCard): String = when (card.state) {
-    CardState.PLAYABLE, CardState.INSTALLED -> stringResource(R.string.lib_play)
-    CardState.PLACED -> stringResource(R.string.lib_install_apk)
+    CardState.BUILT, CardState.DELIVERED -> stringResource(R.string.lib_play)
     CardState.BUILDING -> stringResource(R.string.lib_view_builds)
     CardState.FAILED -> stringResource(R.string.autoinstall_retry)
     CardState.NOT_BUILT -> stringResource(R.string.common_build)
@@ -274,8 +271,9 @@ private fun GameCard(
                     }
                 }
             }
-            CardState.PLACED -> {
-                // 自动安装链（③）：装上之前与失败原因在这一行；失败的手动入口就是点卡片（安装引导）
+            CardState.BUILT, CardState.DELIVERED -> {
+                // 通用 App 安装引导链（swap-delivery-to-two-piece）：装上之前与失败原因在这一行；
+                // 已装时没有链行（导入即玩，库页以通用 App 为准）
                 when (chain) {
                     is BuildToPlayCoordinator.Ui.Installing -> ChainLine(
                         stringResource(R.string.autoinstall_installing), NxPalette.Building)
@@ -344,14 +342,12 @@ private fun ChainLine(text: String, color: Color) {
     )
 }
 
-/** 卡片的时间行：最近构建时间优先；仅装机而来的卡（没有构建记录）显示装机时间 */
+/** 卡片的时间行：最近构建时间优先；交付完成显示交付时间（placedAt） */
 @Composable
 private fun cardTimeText(card: LibraryCard): String {
     val format = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
     return when {
         card.lastBuildAt > 0 -> stringResource(R.string.card_built_at, format.format(Date(card.lastBuildAt)))
-        card.installed != null && card.installed.lastUpdateTime > 0 ->
-            stringResource(R.string.card_installed_at, format.format(Date(card.installed.lastUpdateTime)))
         else -> ""
     }
 }

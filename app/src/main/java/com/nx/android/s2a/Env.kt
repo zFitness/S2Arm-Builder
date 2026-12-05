@@ -35,7 +35,8 @@ class Env(private val ctx: Context, private val paths: AppPaths) {
     val ready: Boolean
         get() = paths.python.exists() && paths.bash.exists() &&
             File(paths.tool, "s2a/pack/oneclick/oneclick.sh").isFile &&
-            File(paths.engine, "engine.apk").isFile
+            File(paths.engine, "universal-unsigned.apk").isFile &&
+            File(paths.engine, "identity.json").isFile
 
     var lastCheck: String = ""
         private set

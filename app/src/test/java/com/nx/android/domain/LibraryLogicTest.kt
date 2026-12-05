@@ -173,11 +173,14 @@ class LibraryLogicTest {
         assertTrue(LibraryLogic.merge(mapOf(), mapOf(), mapOf()).isEmpty())
     }
 
-    /** 已就位的产物（R4）：没有包也有卡，状态是「已出包，待装机 / 原地使用」 */
+    /** 已交付的两件套（swap-delivery-to-two-piece）：没有包也有卡，状态是「已交付」 */
     @Test
     fun `a placed game has a card and the placed status`() {
-        val placed = PlacedGame("0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000",
-            "Hades II", "/private/release/game.apk", "/private/release")
+        val placed = PlacedGame("0100000000010000",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入",
+            "Hades II", "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.s2arm",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.img",
+            "/private/build/out/delivery")
         val cards = LibraryLogic.merge(mapOf(), mapOf(), mapOf(), placed = mapOf(placed.titleId to placed))
         assertEquals(1, cards.size)
         assertEquals(placed, cards[0].placed)
@@ -185,11 +188,14 @@ class LibraryLogicTest {
             LibraryLogic.statusOf(cards[0], portRunning = false, portGameFile = "", workStartedAt = 0L))
     }
 
-    /** 就位卡正在重建：状态是「构建中」，不是「已就位」 */
+    /** 交付卡正在重建：状态是「构建中」，不是「已交付」 */
     @Test
     fun `a placed game being rebuilt is porting`() {
-        val placed = PlacedGame("0100000000010000", "/storage/emulated/0/S2Arm/Games/0100000000010000",
-            "Hades II", "/private/release/game.apk", "/private/release",
+        val placed = PlacedGame("0100000000010000",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入",
+            "Hades II", "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.s2arm",
+            "/storage/emulated/0/Android/media/org.s2arm.android/放这里导入/Hades II.img",
+            "/private/build/out/delivery",
             source = "/sdcard/Games/Hades II [0100000000010000].nsp")
         val card = GameEntry(placed.titleId, null, null, placed.source, placed = placed)
         assertEquals(GameStatus.PORTING,

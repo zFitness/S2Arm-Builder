@@ -33,11 +33,27 @@ class PortEventsTest {
     }
 
     @Test
-    fun `a result event carries the apk and the package`() {
-        val ev = PortEvents.parse("""{"ev":"result","apk":"/sdcard/Switch/Ports/Game.apk","data":"/sdcard/Switch/Ports/Game-data","package":"org.nx2a.game"}""")
+    fun `the two-piece result event is the terminal one`() {
+        val ev = PortEvents.parse(
+            """{"ev":"result","ok":true,"target":"android","s2arm":"/data/d/Pokemon.s2arm","img":"/data/d/Pokemon.img",""" +
+            """"folder":"/data/d","outputBytes":1234,"titleId":"0100A3D008C5C000","name":"Pokemon","packId":"sha256-x"}""")
         assertEquals("result", ev!!.kind)
-        assertEquals("/sdcard/Switch/Ports/Game.apk", ev.apk)
-        assertEquals("org.nx2a.game", ev.pkg)
+        assertEquals("/data/d/Pokemon.s2arm", ev.s2arm)
+        assertEquals("/data/d/Pokemon.img", ev.img)
+        assertEquals("/data/d", ev.folder)
+        assertEquals(1234L, ev.outputBytes)
+        assertEquals("0100A3D008C5C000", ev.titleId)
+        assertEquals("Pokemon", ev.gameName)
+        assertEquals("sha256-x", ev.packId)
+        assertTrue(ev.isTerminalResult)
+    }
+
+    @Test
+    fun `the one-click's own result event is intermediate, not terminal`() {
+        val ev = PortEvents.parse("""{"ev":"result","ok":true,"program":"/data/out/android-delivery/program","pack":"/data/out/android-delivery/pack"}""")
+        assertEquals("result", ev!!.kind)
+        assertEquals("", ev.s2arm)
+        assertFalse(ev.isTerminalResult)
     }
 
     @Test

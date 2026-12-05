@@ -27,7 +27,9 @@ class RuntimeCompiler @Inject constructor(private val guestLauncher: GuestProces
                 lines.forEach { line ->
                     val event = PortEvents.parse(line)
                     if (event?.kind == "result") {
-                        committed = File(event.data).canonicalFile == File(pack).canonicalFile
+                        // 旧移植器的 result 键（data = 包路径），与一键出包的两件套事件不是一个流
+                        val data = runCatching { org.json.JSONObject(line.trim()).optString("data") }.getOrNull().orEmpty()
+                        committed = data.isNotEmpty() && File(data).canonicalFile == File(pack).canonicalFile
                     }
                     val message = event?.message?.takeIf { it.isNotBlank() } ?: line
                     log(message)

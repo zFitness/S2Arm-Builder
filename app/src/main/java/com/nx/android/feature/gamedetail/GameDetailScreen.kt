@@ -956,51 +956,30 @@ private fun GameDetailScreen(lib: LibraryState, port: PortState,
                                     if (placed == null) {
                                         Hint(locale.str(R.string.lib_artifact_missing_state))
                                     } else {
-                                        // 已就位（R5）展示区：图标 / 名称 / titleId / 占用体积——数据来自就位台账
-                                        //（就位时从 Games/<titleId> 与 artifact.json 记入），图标是就位目录里的 icon.jpg
-                                        val icon by rememberGameIcon(File(placed.path, "icon.jpg").absolutePath, 96)
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            icon?.let {
-                                                Image(
-                                                    it, null,
-                                                    Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
-                                                    contentScale = ContentScale.Crop,
-                                                )
-                                            }
-                                            Column {
-                                                Text(
-                                                    e.label,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Text(
-                                                    listOfNotNull(titleId, sizeText(placed.bytes)).joinToString("  ·  "),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
+                                        // 已交付展示区：名称 / titleId / 占用体积——数据来自交付台账
+                                        //（两件套已写进通用 App 导入文件夹；图标以通用 App 库页为准，这里不画）
+                                        Text(
+                                            e.label,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            listOfNotNull(titleId, sizeText(placed.bytes)).joinToString("  ·  "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
                                         Hint(locale.str(R.string.lib_placed_path, placed.path), size = 11.sp)
-                                        // 玩 / 装机引导：与库页主按钮同一个 mainActionOf（装了「玩」，没装「安装 APK」）
-                                        val action = mainActionOf(status, lib.gameAppInstalls[e.titleId])
+                                        // 玩 / 安装引导：与库页主按钮同一个 mainActionOf（装了「玩」，没装「装」——
+                                        // 引导装通用 App，装完导入即玩）
+                                        val action = mainActionOf(status, lib.universalReady())
                                         CapsuleButton(
                                             mainActionLabel(action),
-                                            onClick = {
-                                                when (action) {
-                                                    MainAction.PLAY -> actions.onPlayGame(e)
-                                                    MainAction.INSTALL ->
-                                                        actions.onInstallApk(placed.installSource() ?: File(placed.apkPath))
-                                                    else -> {}
-                                                }
-                                            },
+                                            onClick = { actions.onPlayGame(e) },
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         Hint(locale.str(R.string.lib_placed_guide), size = 11.sp)
-                                        // 自动安装链（build-to-play-automation）：装上之前与失败原因在这一行；
-                                        // 失败的手动入口就是上面的「安装 APK」按钮，重试在构建完成卡
+                                        // 通用 App 安装引导链：装上之前与失败原因在这一行；失败的手动入口
+                                        // 就是上面的「装」按钮，重试在构建完成卡
                                         when (val chain = actions.autoInstallOf(placed.titleId)) {
                                             is com.nx.android.appstate.BuildToPlayCoordinator.Ui.Installing ->
                                                 Hint(locale.str(R.string.autoinstall_installing), size = 11.sp)

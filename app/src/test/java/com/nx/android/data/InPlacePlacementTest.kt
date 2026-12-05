@@ -3,115 +3,112 @@ package com.nx.android.data
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 就位（R4）：release → Games/<titleId>/ 的拷贝、校验、换名与失败回退，以及工作区中间产物的清理。
- * 全在临时目录里跑（JVM），不碰真机路径。
+ * 交付（swap-delivery-to-two-piece）：交付目录的两件套 → 通用 App 导入文件夹的拷贝、校验、
+ * 换名，以及工作区中间产物的清理。全在临时目录里跑（JVM），不碰真机路径。
  */
 class InPlacePlacementTest {
 
     private fun tmp(): File = File.createTempFile("s2a-place", "").let { it.delete(); it.mkdirs(); it }
 
-    /** 一局假 release：resources 三个内容文件 + 元数据三件套 + game.apk + artifact.json */
-    private fun fakeRelease(root: File, titleId: String = "0100A3D008C5C000"): File {
-        val release = File(root, "android-releases/u1").apply { mkdirs() }
-        val resources = File(release, "resources").apply { mkdirs() }
-        File(resources, "romfs.std").writeBytes(ByteArray(1000) { 1 })
-        File(resources, "ctl").mkdirs()
-        File(resources, "ctl/control.nacp").writeBytes(ByteArray(200) { 2 })
-        File(resources, "manifest.json").writeText("""{"version":2}""")
-        File(resources, "index.tsv").writeText("romfs.std\t1000\n")
-        File(resources, "game-build-artifact.json").writeText("""{"titleId":"$titleId"}""")
-        File(release, "game.apk").writeBytes(ByteArray(500) { 3 })
-        File(release, "artifact.json").writeText(
-            """{"schema":"s2a.artifact.v2","details":{"titleId":"$titleId","contentRoot":"sha256-x"}}""")
-        return release
+    /** 一局假交付目录：两件套（<名字>.s2arm + <名字>.img）+ 组装桥的回执 <名字>.json */
+    private fun fakeDelivery(root: File, name: String = "Pokemon Scarlet",
+                             titleId: String = "0100A3D008C5C000"): File {
+        val delivery = File(root, "delivery").apply { mkdirs() }
+        val s2arm = File(delivery, "$name.s2arm").apply { writeBytes(ByteArray(1000) { 1 }) }
+        val img = File(delivery, "$name.img").apply { writeBytes(ByteArray(4000) { 2 }) }
+        File(delivery, "$name.json").writeText(
+            """{"ev":"result","ok":true,"target":"android","titleId":"$titleId","name":"$name",
+               "s2arm":"${s2arm.absolutePath}","img":"${img.absolutePath}",
+               "folder":"${delivery.absolutePath}","outputBytes":${s2arm.length() + img.length()},
+               "packId":"sha256-x"}""")
+        return delivery
     }
 
     @Test
-    fun `a release is placed with the resources spread in the title folder`() {
+    fun `the sidecar reads the pair and the ids, and a broken folder is no delivery`() {
         val root = tmp()
-        val release = fakeRelease(root)
-        val games = File(root, "Games")
-        val result = InPlacePlacement(games).place(release)
+        val delivery = fakeDelivery(root)
+        val sidecar = InPlacePlacement(File(root, "import")).readSidecar(delivery)
+        assertEquals("0100A3D008C5C000", sidecar?.titleId)
+        assertEquals("Pokemon Scarlet", sidecar?.name)
+        assertEquals("sha256-x", sidecar?.packId)
+        assertEquals(5000L, sidecar?.bytes)
+        // 缺 .img：不成对，不交付
+        sidecar!!.img.delete()
+        assertNull(InPlacePlacement(File(root, "import")).readSidecar(delivery))
+    }
+
+    @Test
+    fun `the pair lands in the import folder, img first and verified by size`() {
+        val root = tmp()
+        val delivery = fakeDelivery(root)
+        val import = File(root, "import")
+        val placement = InPlacePlacement(import)
+        val sidecar = placement.readSidecar(delivery)!!
+        val result = placement.place(sidecar)
         assertTrue(result.error, result.ok)
         assertEquals("0100A3D008C5C000", result.titleId)
-        val target = File(games, "0100A3D008C5C000")
-        // 游戏 app 的契约：manifest.json / index.tsv / game-build-artifact.json 摊在 <titleId>/ 下，不套一层
-        assertTrue(File(target, "manifest.json").isFile)
-        assertTrue(File(target, "index.tsv").isFile)
-        assertTrue(File(target, "game-build-artifact.json").isFile)
-        assertTrue(File(target, "ctl/control.nacp").isFile)
-        assertEquals(1000, File(target, "romfs.std").length())
-        // 兄弟文件随行：game.apk + artifact.json 也放 <titleId>/ 下
-        assertEquals(500, File(target, "game.apk").length())
-        assertTrue(File(target, "artifact.json").isFile)
-        // 暂存不残留；源 release 一个字节不动（--reuse-from 的硬链复用源）
-        assertFalse(File(games, ".0100A3D008C5C000.part").exists())
-        assertTrue(File(release, "resources/romfs.std").isFile)
-        assertEquals(7, result.files)
+        assertEquals("sha256-x", result.packId)
+        val s2arm = File(import, "Pokemon Scarlet.s2arm")
+        val img = File(import, "Pokemon Scarlet.img")
+        assertEquals(1000L, s2arm.length())
+        assertEquals(4000L, img.length())
+        // 暂存不残留；.part 的名字不以两件套本名出现（通用 App 只认同基名成对）
+        assertTrue(import.listFiles()!!.none { it.name.endsWith(".part") })
+        assertEquals(2, import.listFiles()!!.size)
     }
 
     @Test
-    fun `placing over an older placement replaces it`() {
+    fun `placing over an older delivery replaces it`() {
         val root = tmp()
-        val release = fakeRelease(root)
-        val games = File(root, "Games")
-        assertTrue(InPlacePlacement(games).place(release).ok)
-        File(File(release, "resources"), "romfs.std").writeBytes(ByteArray(2000) { 4 })
-        assertTrue(InPlacePlacement(games).place(release).ok)
-        assertEquals(2000, File(games, "0100A3D008C5C000/romfs.std").length())
+        val delivery = fakeDelivery(root)
+        val import = File(root, "import")
+        val placement = InPlacePlacement(import)
+        assertTrue(placement.place(placement.readSidecar(delivery)!!).ok)
+        File(delivery, "Pokemon Scarlet.img").writeBytes(ByteArray(8000) { 4 })
+        assertTrue(placement.place(placement.readSidecar(delivery)!!).ok)
+        assertEquals(8000L, File(import, "Pokemon Scarlet.img").length())
     }
 
     @Test
-    fun `no title id fails without leaving a Games entry`() {
+    fun `no sidecar or missing title id fails without touching the import folder`() {
         val root = tmp()
-        val release = fakeRelease(root)
-        File(release, "artifact.json").writeText("""{"schema":"s2a.artifact.v2","details":{}}""")
-        val games = File(root, "Games")
-        val result = InPlacePlacement(games).place(release)
-        assertFalse(result.ok)
-        assertTrue(result.error.contains("titleId"))
-        assertFalse(File(games, "0100A3D008C5C000").exists())
-        assertFalse(File(games, ".0100A3D008C5C000.part").exists())
+        val delivery = fakeDelivery(root, titleId = "short")
+        val import = File(root, "import")
+        val placement = InPlacePlacement(import)
+        assertNull(placement.readSidecar(delivery))
+        // 回执读不出就没有交付输入；两件套缺件（路径指空）也如实失败
+        val missing = placement.place(
+            InPlacePlacement.Sidecar("0100A3D008C5C000", "x",
+                File(delivery, "gone.s2arm"),
+                File(delivery, "gone.img"), "sha256-x", 5000))
+        assertFalse(missing.ok)
+        assertTrue(missing.error.contains("gone") || missing.error.contains("拷贝"))
+        assertFalse(import.exists() && import.listFiles()!!.isNotEmpty())
     }
 
     @Test
-    fun `a missing resources tree fails and the source stays`() {
+    fun `the cleanup clears the intermediates and keeps the delivery folder`() {
         val root = tmp()
-        val release = fakeRelease(root)
-        File(release, "resources").deleteRecursively()
-        val games = File(root, "Games")
-        val result = InPlacePlacement(games).place(release)
-        assertFalse(result.ok)
-        assertTrue(File(release, "artifact.json").isFile)
-        assertFalse(File(games, "0100A3D008C5C000").exists())
-    }
-
-    @Test
-    fun `the cleanup clears the intermediates and keeps the releases`() {
-        val root = tmp()
-        val out = File(root, "out").apply { mkdirs() }
-        File(out, "extract").mkdirs(); File(out, "extract/romfs.std").writeBytes(ByteArray(100))
-        File(out, "roots").mkdirs(); File(out, "roots/r").writeBytes(ByteArray(200))
-        File(out, "logs").mkdirs(); File(out, "logs/t.tsv").writeText("x")
-        File(out, ".android-release-staging").mkdirs()
-        val release = File(out, "android-releases/u1").apply { mkdirs() }
-        File(release, "game.apk").writeBytes(ByteArray(300))
-        val src = File(root, "src").apply { mkdirs() }
-        val real = File(root, "game.xci").writeBytes(ByteArray(400)).let { File(root, "game.xci") }
-        java.nio.file.Files.createSymbolicLink(File(src, "game.xci").toPath(), real.toPath())
-        val freed = InPlacePlacement.cleanIntermediates(out, src)
-        assertFalse(File(out, "extract").exists())
-        assertFalse(File(out, "roots").exists())
-        assertFalse(File(out, "logs").exists())
-        assertFalse(File(out, ".android-release-staging").exists())
-        // release 保留（复用源），源文件链接只删链接、不碰真身
-        assertEquals(300, File(release, "game.apk").length())
-        assertTrue(real.isFile)
-        assertEquals(400, real.length())
-        assertEquals(301, freed)
+        val buildOut = File(root, "out").apply {
+            File(this, "roots").mkdirs(); File(this, "roots/x").writeBytes(ByteArray(10))
+            File(this, "extract").mkdirs(); File(this, "extract/y").writeBytes(ByteArray(10))
+            File(this, "android-delivery").mkdirs(); File(this, "android-delivery/z").writeBytes(ByteArray(10))
+            File(this, "delivery").mkdirs(); File(this, "delivery/keep").writeBytes(ByteArray(10))
+        }
+        val buildSrc = File(root, "src").apply {
+            mkdirs(); File(this, "link.nsp").writeBytes(ByteArray(5))
+        }
+        InPlacePlacement.cleanIntermediates(buildOut, buildSrc)
+        // 中间产物清了；交付目录（交付失败的重试源）与输入暂存外的东西不动
+        assertFalse(File(buildOut, "roots").exists())
+        assertFalse(File(buildOut, "extract").exists())
+        assertFalse(File(buildOut, "android-delivery").exists())
+        assertTrue(File(buildOut, "delivery/keep").isFile)
     }
 }

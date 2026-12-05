@@ -43,7 +43,10 @@ class GameApkExporter @Inject constructor(private val guestLauncher: GuestProces
                     log(message)
                     if (message.startsWith("[RED] ")) reason = message.removePrefix("[RED] ")
                     if (event?.kind == "result") {
-                        built = GameApkBuild(true, "", event.apk, event.pkg, 0L)
+                        // 旧移植器的 result 键（apk / package），与一键出包的两件套事件不是一个流
+                        val o = runCatching { org.json.JSONObject(line.trim()) }.getOrNull()
+                        built = GameApkBuild(true, "", o?.optString("apk").orEmpty(),
+                            o?.optString("package").orEmpty(), 0L)
                     }
                 }
             }
