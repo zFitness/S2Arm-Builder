@@ -26,6 +26,7 @@ so your phone or tablet can build and run Switch game ports **without a PC**.
 
 ## Contents
 
+- [📸 Screenshots](#-screenshots)
 - [✨ Features](#-features)
 - [🔧 How It Works](#-how-it-works)
 - [📦 Building from Source](#-building-from-source)
@@ -33,6 +34,12 @@ so your phone or tablet can build and run Switch game ports **without a PC**.
 - [📱 Device Requirements](#-device-requirements)
 - [📚 Documentation](#-documentation)
 - [⚖️ License & Boundaries](#️-license--boundaries)
+
+## 📸 Screenshots
+
+| Build — live log of an on-device one-click build (52s Android packaging, two-piece delivery) | Library — the universal app's cover wall, one card per game, tap to play |
+|---|---|
+| ![Build page](docs/images/screenshot-build.jpg) | ![Game library](docs/images/screenshot-library.jpg) |
 
 ## ✨ Features
 
