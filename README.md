@@ -144,7 +144,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | Document | Contents |
 |---|---|
-| [docs/踩坑记录.md](docs/踩坑记录.md) | The full troubleshooting log of getting the pipeline running on a tablet; each entry follows symptom → root cause → fix |
+| [docs/踩坑记录.md](docs/踩坑记录.md) | The full troubleshooting log — tablet bring-up, CI bring-up (twelve first-run iterations), and on-device app iterations; each entry follows symptom → root cause → fix |
+| [docs/发布.md](docs/发布.md) | How to cut a release: signing identity (machine debug key), key backup, local signed build, GitHub Release |
 | [NOTICE.md](NOTICE.md) | License statement and the third-party component list (including the bundled Turnip GPU drivers' source and license) |
 | [AGENTS.md](AGENTS.md) | Build chain quick reference and hard constraints |
 

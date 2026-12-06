@@ -136,7 +136,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 | 文档 | 内容 |
 |---|---|
-| [docs/踩坑记录.md](docs/踩坑记录.md) | 平板端跑通出包管线的全过程踩坑，每条「现象 → 根因 → 修法」 |
+| [docs/踩坑记录.md](docs/踩坑记录.md) | 全过程踩坑记录——平板端跑通、云端流水线首跑（十二轮迭代）、app 真机迭代，每条「现象 → 根因 → 修法」 |
+| [docs/发布.md](docs/发布.md) | 发版流程：签名身份（机器 debug 钥）、钥备份、本地签名构建、GitHub Release |
 | [NOTICE.md](NOTICE.md) | 许可声明与第三方组件清单（含内置 Turnip GPU 驱动的来源与许可） |
 | [AGENTS.md](AGENTS.md) | 构建链速查与硬约束 |
 
